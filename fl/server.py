@@ -111,7 +111,13 @@ class Server:
             else:
                 # Tener en cuenta el doble tráfico que ocurre en SCAFFOLD
                 update = self.clients[cid].local_train(self.model, c_global)
-                bytes_up += state_dict_nbytes(update.delta_c)
+                # delta_c ya es una diferencia: se codifica respecto de ceros
+                # Básicamente, cuantizar los valores que enviamos directamente.
+                zeros = {k: torch.zeros_like(v) for k, v in update.delta_c.items()}
+                payload_c = self.codec.encode(update.delta_c, zeros)
+                bytes_up += state_dict_nbytes(payload_c)
+                update.delta_c = self.codec.decode(payload_c, zeros)
+
             payload = self.codec.encode(update.state_dict, global_state)
             bytes_up += state_dict_nbytes(payload)
             update.state_dict = self.codec.decode(payload, global_state)
