@@ -9,10 +9,11 @@ import copy
 import time
 
 import numpy as np
+import torch
 from torch import nn
 from torch.utils.data import Dataset
 
-from fl.aggregators import Aggregator, FedAvg
+from fl.aggregators import Aggregator, FedAvg, Scaffold
 from fl.clients import Client
 from fl.codecs import Codec, state_dict_nbytes
 from fl.models import evaluate
@@ -48,11 +49,27 @@ class Server:
         self.clients = clients
         self.test_set = test_set
         self.fraction = fraction
-        self.aggregator = aggregator or FedAvg()
+        self.aggregator = self._set_aggregator(aggregator)
         self.codec = codec or Codec()
         self.rng = np.random.default_rng(seed)
         self.device = device
 
+
+    def _set_aggregator(self, aggregator: Aggregator | None) -> Aggregator:
+        """
+        Definir el agregador que va a utilizar el servidor. En caso de SCAFFOLD
+        emplear la sobrescritura de su parámetro `n_clients` e inicializar la
+        variable de control `c` a ceros con la forma de los parámetros del modelo.
+        """
+        if aggregator:
+            if isinstance(aggregator, Scaffold):
+                aggregator.n_clients = len(self.clients)
+                aggregator.c = {name: torch.zeros_like(p.detach()) for name, p in self.model.named_parameters()}
+            return aggregator
+        else:
+            return FedAvg()
+
+        
     def run(self, rounds: int, logger: RunLogger | None = None) -> list[dict]:
         """Ejecuta ``rounds`` rondas y devuelve (y registra) una fila de métricas por ronda."""
         history, bytes_cum, start = [], 0, time.perf_counter()
@@ -81,10 +98,20 @@ class Server:
         # 2. Copia del modelo global: es la referencia que conocen cliente y servidor (codec).
         global_state = {k: v.detach().clone() for k, v in self.model.state_dict().items()}
 
+        # SCAFFOLD: junto al modelo global se envía la variable de control global `c`, y cada
+        # cliente sube, además de sus pesos, el cambio de su variable de control (delta_c).
+        c_global = self.aggregator.c if isinstance(self.aggregator, Scaffold) else None
+        bytes_c = state_dict_nbytes(c_global) if c_global is not None else 0
+
         # 3. Cada cliente entrena y sube su modelo codificado; el servidor lo decodifica.
         updates, bytes_up = [], 0
         for cid in selected:
-            update = self.clients[cid].local_train(self.model)
+            if c_global is None:
+                update = self.clients[cid].local_train(self.model)
+            else:
+                # Tener en cuenta el doble tráfico que ocurre en SCAFFOLD
+                update = self.clients[cid].local_train(self.model, c_global)
+                bytes_up += state_dict_nbytes(update.delta_c)
             payload = self.codec.encode(update.state_dict, global_state)
             bytes_up += state_dict_nbytes(payload)
             update.state_dict = self.codec.decode(payload, global_state)
@@ -99,7 +126,7 @@ class Server:
             "test_loss": metrics["loss"],
             "train_loss": sum(u.metrics["train_loss"] for u in updates) / len(updates),
             "bytes_up": bytes_up,
-            "bytes_down": len(selected) * state_dict_nbytes(global_state),  # el global baja a cada uno
+            "bytes_down": len(selected) * (state_dict_nbytes(global_state) + bytes_c),  # baja a cada uno
         }
 
 class LocalOnly(Server):
