@@ -47,6 +47,33 @@ Los parámetros del modelo global $w_t$ se separan del grafo de cómputo (\textt
 solo actúe sobre los pesos locales. El servidor no cambia, ya que FedProx se agrega igualmente con FedAvg, y se
 activa automáticamente cuando $\mu > 0$ en la configuración (\texttt{client.fedprox\_mu}).
 
+\subsection{Agregación SCAFFOLD}
+SCAFFOLD~\cite{scaffold} es una variante de FedAvg que corrige el \textit{client drift} mediante dos variables de
+control: $c$, una estimación de la dirección de actualización del servidor, y $c^k$, la de cada cliente.
+\\
+
+En el pseudocódigo de teoría el divisor es el número de lotes $B$. Se empleó el total de pasos $\tau = E \cdot B$,
+como en el artículo original, que coincide con $B$ cuando $E=1$.
+\\
+
+\textbf{Agregador.} La clase \texttt{Scaffold}, definida en \texttt{fl/aggregators/scaffold.py}, conserva la
+variable de control global $c$. Como la agregación de los pesos y la de los $\Delta c^k$ son ambas
+medias, el bucle de FedAvg se extrajo a la función \texttt{weighted\_average}, a la que FedAvg llama con los pesos
+$n_k/n$ y SCAFFOLD con $1/|S_t|$.
+\\
+
+\textbf{Cliente.} La clase \texttt{ScaffoldClient} (\texttt{fl/clients/scaffold\_client.py}) sigue el mismo
+enfoque que FedProx y redefine \texttt{loss}. El cliente conserva $c^k$ entre rondas, inicializada a cero,
+y al terminar devuelve un \texttt{ScaffoldUpdate}: la actualización habitual con el campo adicional
+\texttt{delta\_c}.
+\\
+
+\textbf{Comunicación.} Respecto a FedAvg, el tráfico se duplica: cada cliente recibe $w_t$ y $c$, y sube $w^k$ y
+$\Delta c^k$, que se contabilizan en los bytes de bajada y de subida respectivamente. Al activar un codec,
+$\Delta c^k$ se codifica igual que los pesos, pero como ya es una diferencia se usa como referencia un tensor de
+ceros en lugar del modelo global. Como en el resto de casos, solo se comprime la subida, de modo que con int8 un
+cliente sube aproximadamente la mitad de bytes que con FedAvg sin comprimir.
+
 \subsection{Referencias}
 Para situar los resultados federados se emplean dos referencias:
 
