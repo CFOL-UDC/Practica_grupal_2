@@ -39,6 +39,21 @@ server:                   # lo que decide el servidor en cada ronda
   minimo_clase: 5         # reto: nº mínimo de ejemplos de una clase para subir su suma
   mezcla: 0.25            # solo rda_robusto: cuánto de la forma propia de cada clase (0 = LDA)
   fijar_con: 30           # solo rda_robusto: con cuántos clientes fiables se fijan las direcciones
+  lr_desde: 2             # solo rda_logistica: ronda tras la que se manda la primera logística
+  lr_cada: 3              # solo rda_logistica: cada cuántas rondas se reentrena con los sintéticos
+  lr_muestras: 100        # solo rda_logistica: ejemplos sintéticos por clase en cada ronda
+  lr_muestras_final: 300  # solo rda_logistica: ejemplos sintéticos por clase en el paso final
+  lr_iteraciones: 15      # solo rda_logistica: iteraciones de L-BFGS en cada ronda
+  lr_iteraciones_final: 60  # solo rda_logistica: iteraciones de L-BFGS en el paso final
+  lr_wd: 0.001            # solo rda_logistica: regularización L2 de la logística
+  lr_mu: 0.003            # solo rda_logistica: término proximal del paso de DANE
+  lr_temperatura: 2.0     # solo rda_logistica: temperatura del RDA en la mezcla final
+  lr_peso: 0.5            # solo rda_logistica: peso de la logística en la mezcla final
+  dispersiones: 40        # solo rda_logistica: con cuántas dispersiones fiables se deja de pedirla
+  lr_formas: true         # solo rda_logistica: sintéticos de cada ronda con la forma de cada clase
+  lr_promediar: true      # solo rda_logistica: promediar las correcciones de un cliente con varios gradientes
+  lr_sin_prior: 1.0       # solo rda_logistica: cuánto se quita de la frecuencia de cada clase a la logística
+  ajuste_pocos: 1.0       # solo rda_logistica: sesgo extra del RDA para clases con pocos ejemplos (d / 2n)
 
 output:
   dir: runs

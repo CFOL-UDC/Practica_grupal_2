@@ -25,6 +25,8 @@ def build_reto_model(cfg: Config) -> nn.Module:
         return ModeloRDA(IN_FEATURES, N_CLASSES, cfg.get("direcciones", 160))
     if cfg.name == "rda2":
         return ModeloRDABajoRango(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
+    if cfg.name == "rda2lr":
+        return ModeloRDALogistica(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
     raise ValueError(f"Modelo desconocido: {cfg.name!r}")
 
 
@@ -80,3 +82,28 @@ class ModeloRDABajoRango(nn.Module):
         cuadratica = ((proyectado - centro) ** 2 * self.valores).sum(2)
 
         return lineal - 0.5 * cuadratica
+
+
+
+class ModeloRDALogistica(ModeloRDABajoRango):
+    '''El RDA de bajo rango (v4) mezclado con una regresion logistica (v5)'''
+
+    def __init__(self, dim, n_clases, rango):
+        super().__init__(dim, n_clases, rango)
+
+        # La logistica: la entrena el servidor (DANE) y los clientes calculan su gradiente con ella
+        self.register_buffer("lr_pesos", torch.zeros(n_clases, dim + 1))  # la ultima columna es el sesgo
+        self.register_buffer("lr_centro", torch.zeros(dim))  # estandarizacion de la entrada
+        self.register_buffer("lr_escala", torch.ones(dim))
+        self.register_buffer("lr_mezcla", torch.tensor([0.0, 1.0]))  # [peso de la logistica, temperatura del RDA]
+        self.register_buffer("pedir_dispersion", torch.ones(1))  # 1: los clientes nuevos mandan su dispersion
+
+    def forward(self, x):
+        rda = super().forward(x)
+        peso, temperatura = self.lr_mezcla[0], self.lr_mezcla[1]
+        if peso <= 0:
+            return rda
+
+        z = (x - self.lr_centro) / self.lr_escala
+        logistica = z @ self.lr_pesos[:, :-1].T + self.lr_pesos[:, -1]
+        return (1 - peso) * torch.log_softmax(rda / temperatura, 1) + peso * torch.log_softmax(logistica, 1)

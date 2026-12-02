@@ -72,7 +72,7 @@ class RDABajoRango(LDARobusto):
         self.ronda += 1
 
         # 1. Lo del LDA, igual que en la version 1
-        nuevo = super().aggregate([u for u in updates if "dispersion" in u.state_dict])
+        nuevo = super().aggregate([u for u in updates if "sumas" in u.state_dict or "medias" in u.state_dict])
 
         # 2. Comprobamos y guardamos las formas
         descartado = False
@@ -86,6 +86,8 @@ class RDABajoRango(LDARobusto):
                 self.formas.pop(u.cid, None)
                 descartado = True
             else:
+                if u.cid in self.permutaciones:  # v5: etiquetas permutadas -> las reales
+                    formas = {self.permutaciones[u.cid][c]: v for c, v in formas.items() if c in self.permutaciones[u.cid]}
                 self.formas.setdefault(u.cid, {}).update(formas)
 
         if descartado:
@@ -153,6 +155,7 @@ class RDABajoRango(LDARobusto):
 
         # Mezclamos (como en la v2) y calculamos la correccion de todas las clases a la vez
         mezcladas = (1 - self.mezcla) * comun + self.mezcla * formas[con_forma] / n[con_forma].view(-1, 1, 1)
+        self.ultimas_formas = (con_forma, mezcladas, comun)  # las usa RDALogistica para generar ejemplos sinteticos
         correccion = torch.linalg.inv(mezcladas) - comun_inv
         ajuste = -0.5 * (torch.linalg.slogdet(mezcladas)[1] - logdet_comun)
 

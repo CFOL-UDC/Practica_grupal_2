@@ -57,12 +57,32 @@ class ClienteEstadisticos(Client):
         proyeccion = global_model.state_dict().get("proyeccion")
         blanqueo = global_model.state_dict().get("blanqueo")
         rda = proyeccion is not None or blanqueo is not None
+        margen = 1024  # nunca apuramos el presupuesto del todo
         if not rda or not self.enviado:
-            estadisticos["sumas"] = sumas[presentes].float()
-            estadisticos["dispersion"] = dispersion.float()
+            # v5: se mandan las medias (no las sumas): en float16 aguantan que las multipliquen por un factor grande
+            estadisticos["medias"] = medias[presentes].float()
             d = x.shape[1]
-            ocupado += 2 * int(presentes.sum()) * d + d * (d + 1) // 2 + 8 * d
+            ocupado += 2 * int(presentes.sum()) * d
+            # v5: la dispersion solo hace falta hasta que el servidor tiene suficientes (deja sitio al resto)
+            pedir = global_model.state_dict().get("pedir_dispersion")
+            tam = d * (d + 1) // 2 + 8 * d  # triangulo en int8 + escala y diagonal en float32 (ver el codec)
+            if pedir is None or (float(pedir.flatten()[0]) > 0.5 and ocupado + tam <= self.presupuesto - margen):
+                estadisticos["dispersion"] = dispersion.float()
+                ocupado += tam
             self.enviado = True
+
+        # v5: si el modelo trae una regresion logistica, mandamos el gradiente de la perdida en nuestros
+        # datos en ese punto (una suma sobre todos nuestros ejemplos, como las sumas por clase), si cabe
+        lr_pesos = global_model.state_dict().get("lr_pesos")
+        tam = 0 if lr_pesos is None else lr_pesos.numel() + 8 * lr_pesos.shape[0]  # int8 + escala y sesgo en float32
+        if lr_pesos is not None and lr_pesos.abs().sum() > 0 and ocupado + tam <= self.presupuesto - margen:
+            estado = global_model.state_dict()
+            z = (x - estado["lr_centro"].double()) / estado["lr_escala"].double()
+            z = torch.cat([z, torch.ones(len(z), 1, dtype=torch.float64)], 1)
+            p = torch.softmax(z @ lr_pesos.double().T, 1)
+            p[torch.arange(len(y)), y] -= 1
+            estadisticos["lr_grad"] = (p.T @ z).float()
+            ocupado += tam
 
         # RDA: si el modelo global ya trae las direcciones, mandamos la forma de nuestras clases
         if proyeccion is not None and proyeccion.abs().sum() > 0:

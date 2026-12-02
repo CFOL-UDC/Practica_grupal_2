@@ -29,3 +29,31 @@ el número de muestras que recibirá de cada una de ellas.
 
 
 \end{enumerate}
+
+La Figura~\ref{fig:repartos} muestra el histograma de clases por cliente de los tres repartos
+usados en los experimentos además del de $k=2$ clases (semilla 0), que se recoge en la Figura~\ref{fig:q1_shards}
+junto con el resto de semillas. Con IID todos los clientes reciben 6000 ejemplos con las 10 clases equilibradas.
+Con $\alpha=1$ los tamaños ya varían (de unos 3500 a 8400 ejemplos) y cada cliente tiene alguna clase dominante,
+pero ve casi todas. Con $\alpha=0.1$ cada cliente concentra casi todos sus datos en entre dos y cuatro clases y
+los tamaños van de 1150 a más de 13000 ejemplos.
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/iid_s0.png}\\
+        \small IID
+    \end{minipage}
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/dir1_s0.png}\\
+        \small Dirichlet $\alpha=1$
+    \end{minipage}
+    \begin{minipage}{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/dir01_s0.png}\\
+        \small Dirichlet $\alpha=0.1$
+    \end{minipage}
+    \caption{Número de ejemplos de cada clase por cliente en los repartos IID, Dirichlet $\alpha=1$ y Dirichlet $\alpha=0.1$ (semilla 0).}
+    \label{fig:repartos}
+\end{figure}

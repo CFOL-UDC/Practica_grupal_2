@@ -54,12 +54,15 @@ class estadisticosCodeDecode(Codec):
             "control": state["control"].float(),
         }
 
-        # Lo del LDA (con el modelo RDA solo viene la primera vez)
+        # Lo del LDA (con el modelo RDA solo viene la primera vez; v5: la dispersion, solo si se pide)
+        if "sumas" in state:
+            comprimido["sumas"] = state["sumas"].half()
+        if "medias" in state:
+            comprimido["medias"] = state["medias"].half()
         if "dispersion" in state:
             dispersion = state["dispersion"]
             v_int8, escala = comprimir_simetrica(dispersion)
 
-            comprimido["sumas"] = state["sumas"].half()
             comprimido["dispersion"] = v_int8
             comprimido["dispersion.escala"] = escala
             # La diagonal tambien en float32: el servidor la compara con la del int8 para ver si la han tocado
@@ -82,6 +85,15 @@ class estadisticosCodeDecode(Codec):
             comprimido["valores"] = state["valores"].float()
             comprimido["formas.clases"] = state["formas.clases"].float()
 
+        # v5: el gradiente de la logistica en int8 con una escala por fila; la columna del sesgo tambien
+        # en float32 para que el servidor compruebe que no lo han tocado
+        if "lr_grad" in state:
+            g = state["lr_grad"]
+            escala = (g.abs().amax(dim=1) / 127).clamp(min=1e-12)
+            comprimido["lr_grad"] = torch.clamp(torch.round(g / escala.unsqueeze(1)), min=-127, max=127).to(torch.int8)
+            comprimido["lr_grad.escala"] = escala.float()
+            comprimido["lr_grad.sesgo"] = g[:, -1].float()
+
         return comprimido
 
 
@@ -95,9 +107,12 @@ class estadisticosCodeDecode(Codec):
                 "control": comprimido["control"].float(),
             }
 
+            if "sumas" in comprimido:
+                estadisticos["sumas"] = comprimido["sumas"].float()
+            if "medias" in comprimido:
+                estadisticos["medias"] = comprimido["medias"].float()
             if "dispersion" in comprimido:
                 escala = comprimido["dispersion.escala"].float()
-                estadisticos["sumas"] = comprimido["sumas"].float()
                 estadisticos["dispersion"] = descomprimir_simetrica(comprimido["dispersion"], escala)
                 estadisticos["escala"] = escala
                 estadisticos["diagonal"] = comprimido["dispersion.diagonal"].float()
@@ -113,6 +128,12 @@ class estadisticosCodeDecode(Codec):
                 estadisticos["vectores"] = comprimido["vectores"].float() * escala.unsqueeze(2)
                 estadisticos["valores"] = comprimido["valores"].float()
                 estadisticos["formas.clases"] = comprimido["formas.clases"].float()
+
+            if "lr_grad" in comprimido:
+                escala = comprimido["lr_grad.escala"].float()
+                estadisticos["lr_grad"] = comprimido["lr_grad"].float() * escala.unsqueeze(1)
+                estadisticos["lr_grad.escala"] = escala
+                estadisticos["lr_grad.sesgo"] = comprimido["lr_grad.sesgo"].float()
 
         except (KeyError, RuntimeError, IndexError, ValueError):
             estadisticos = {"control": torch.tensor([float("nan")])}

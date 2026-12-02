@@ -22,6 +22,8 @@ class LDARobusto(Aggregator):
         self.z = {}
         self.descartados = set()  # envios manipulados (para siempre)
         self.sospechosos = set()  # etiquetas incoherentes (se recalcula cada ronda)
+        self.permutaciones = {}  # v5: cid -> {etiqueta del cliente: etiqueta real} si sus etiquetas estaban permutadas
+        self.formas = {}  # (lo usa RDABajoRango; se declara aqui para poder reetiquetarlas)
 
 
     def comprobar(self, update: ClientUpdate):
@@ -48,25 +50,35 @@ class LDARobusto(Aggregator):
             if int(cuentas.sum()) != update.n_samples:
                 return None
             
-            # Tiene que haber una fila de sumas por cada clase con al menos 'minimo' ejemplos
+            # Tiene que haber una fila de sumas (v5: de medias) por cada clase con al menos 'minimo' ejemplos
             presentes = cuentas >= self.minimo
-            if e["sumas"].shape[0] != int(presentes.sum()):
+            filas = e["medias"] if "medias" in e else e["sumas"]
+            if filas.shape[0] != int(presentes.sum()):
                 return None
 
-            # La diagonal del int8 tiene que coincidir con la que viaja en float32
-            dispersion = e["dispersion"] / k
-            diagonal = e["diagonal"] / k
-            error_cuantizacion = (e["escala"] / k).abs() * 0.51
-            if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
-                return None
+            # v5: la dispersion solo la mandan los primeros clientes (cuando el servidor la pide)
+            dispersion = None
+            if "dispersion" in e:
+                # La diagonal del int8 tiene que coincidir con la que viaja en float32
+                dispersion = e["dispersion"] / k
+                diagonal = e["diagonal"] / k
+                error_cuantizacion = (e["escala"] / k).abs() * 0.51
+                if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
+                    # v5: si tambien han invertido los int8, el producto int8 * escala no cambio de signo
+                    dispersion = -dispersion
+                    if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
+                        return None
 
-            # Una dispersion no puede tener autovalores negativos
-            autovalores = torch.linalg.eigvalsh(dispersion)
-            if autovalores.min() < -0.01 * autovalores.max().clamp(min=1e-12):
-                return None
+                # Una dispersion no puede tener autovalores negativos
+                autovalores = torch.linalg.eigvalsh(dispersion)
+                if autovalores.min() < -0.01 * autovalores.max().clamp(min=1e-12):
+                    return None
 
-            sumas = torch.zeros(len(cuentas), e["sumas"].shape[1], dtype=torch.float64)
-            sumas[presentes] = e["sumas"] / k
+            sumas = torch.zeros(len(cuentas), filas.shape[1], dtype=torch.float64)
+            if "medias" in e:  # cada tensor se corrige por separado (el factor k no se multiplica)
+                sumas[presentes] = e["medias"] / k * cuentas[presentes].unsqueeze(1)
+            else:
+                sumas[presentes] = e["sumas"] / k
 
         except (KeyError, RuntimeError, IndexError, ValueError):
             return None
@@ -145,9 +157,15 @@ class LDARobusto(Aggregator):
         medias = sumas / cuentas.clamp(min=1).unsqueeze(1)
 
         # Covarianza comun = dispersion dentro de cada cliente + lo que se separan
-        # las medias de cada cliente de la media global de la clase
+        # las medias de cada cliente de la media global de la clase.
+        # v5: si no todos han mandado su dispersion, se estima con los que si (escalada a todos)
         n = sum(self.estadisticos[c]["n"] for c in fiables)
-        dispersion = sum(self.estadisticos[c]["n"] * self.estadisticos[c]["dispersion"] for c in fiables)
+        con_dispersion = [c for c in fiables if self.estadisticos[c]["dispersion"] is not None]
+        if not con_dispersion:  # (no deberia pasar: los primeros clientes siempre la mandan)
+            con_dispersion = [c for c, e in self.estadisticos.items() if e["dispersion"] is not None]
+        n_dispersion = sum(self.estadisticos[c]["n"] for c in con_dispersion)
+        dispersion = sum(self.estadisticos[c]["n"] * self.estadisticos[c]["dispersion"] for c in con_dispersion)
+        dispersion = dispersion * (n / n_dispersion)
         for c in fiables:
             dif = self.sumas(c) / self.cuentas(c).clamp(min=1).unsqueeze(1) - medias
             dispersion = dispersion + (dif * self.cuentas(c).unsqueeze(1)).T @ dif
@@ -185,7 +203,7 @@ class LDARobusto(Aggregator):
 
         # La traza de la dispersion es parecida en todos los clientes: si se aleja mucho
         # de la mediana es que la han tocado
-        trazas = {c: float(torch.trace(e["dispersion"])) for c, e in self.estadisticos.items()}
+        trazas = {c: float(torch.trace(e["dispersion"])) for c, e in self.estadisticos.items() if e["dispersion"] is not None}
         if len(trazas) >= 5:
             mediana = torch.tensor(list(trazas.values())).median()
             for c, t in trazas.items():
@@ -194,7 +212,7 @@ class LDARobusto(Aggregator):
                     self.estadisticos.pop(c)
 
         fiables = list(self.estadisticos)
-        if not fiables:
+        if not any(e["dispersion"] is not None for e in self.estadisticos.values()):
             return self.global_state
 
         # 2. Quitamos a los que tienen etiquetas incoherentes. Repetimos porque al
@@ -209,6 +227,19 @@ class LDARobusto(Aggregator):
 
         self.sospechosos = set(self.estadisticos) - set(fiables)
 
+        # v5: un cliente con las etiquetas permutadas tiene las medias de cada clase en el sitio de
+        # otra. Si cada una cae donde la de una clase distinta (una permutacion), se reetiqueta y sus
+        # datos vuelven a contar (la dispersion no depende de los nombres de las etiquetas)
+        if self.sospechosos:
+            _, _, precision = self.lda(fiables)
+            cambiados = [c for c in sorted(self.sospechosos) if self.reetiquetar(c, fiables, precision)]
+            if cambiados:
+                todos = fiables + cambiados
+                _, _, precision = self.lda(todos)
+                puntos = self.coherencia(todos, precision)
+                fiables = [c for c in todos if puntos[c] >= self.umbral]
+                self.sospechosos = set(self.estadisticos) - set(fiables)
+
         # 3. LDA con los fiables y lo metemos en el modelo lineal
         pesos, sesgo, _ = self.lda(fiables)
         if not (torch.isfinite(pesos).all() and torch.isfinite(sesgo).all()):
@@ -221,5 +252,52 @@ class LDARobusto(Aggregator):
         return nuevo
 
 
+    def reetiquetar(self, cid, fiables, precision):
+        '''Si las medias de las clases del cliente son las de otras clases (una permutacion), las reetiqueta'''
+
+        e = self.estadisticos[cid]
+        referencia = [c for c in fiables if c != cid]
+        if not referencia:
+            return False
+        sumas = sum(self.sumas(c) for c in referencia)
+        cuentas = sum(self.cuentas(c) for c in referencia)
+        hay_ref = cuentas >= self.minimo
+        clases = torch.nonzero(e["cuentas"] > 0).flatten()
+        if len(clases) == 0 or not bool(hay_ref.any()):
+            return False
+
+        # La clase de referencia mas cercana a cada media del cliente (Mahalanobis, como en la coherencia)
+        blanqueo = torch.linalg.cholesky(precision)
+        ref = sumas[hay_ref] / cuentas[hay_ref].unsqueeze(1)
+        suyas = e["sumas"][clases] / e["cuentas"][clases].unsqueeze(1)
+        dist = torch.cdist(suyas @ blanqueo, ref @ blanqueo) ** 2
+        mejor, posicion = dist.min(1)
+        destino = torch.nonzero(hay_ref).flatten()[posicion]
+        esperada = precision.shape[0] * (1 / e["cuentas"][clases] + 1 / cuentas[destino])
+        cerca = mejor / esperada < self.max_z
+
+        # Tiene que explicar casi todos sus ejemplos y ser una permutacion (dos clases suyas no pueden ir a la misma)
+        pesos = e["cuentas"][clases]
+        if float((pesos * cerca).sum() / pesos.sum()) < 0.8:
+            return False
+        if len(set(destino[cerca].tolist())) != int(cerca.sum()):
+            return False
+        if bool((destino[cerca] == clases[cerca]).all()):
+            return False  # no estaban permutadas: es otra cosa
+
+        nuevas_sumas = torch.zeros_like(e["sumas"])
+        nuevas_cuentas = torch.zeros_like(e["cuentas"])
+        nuevas_sumas[destino[cerca]] = e["sumas"][clases[cerca]]
+        nuevas_cuentas[destino[cerca]] = e["cuentas"][clases[cerca]]
+        e["sumas"], e["cuentas"] = nuevas_sumas, nuevas_cuentas
+        self.validas[cid] = torch.ones(len(nuevas_cuentas), dtype=torch.bool)
+
+        permutacion = dict(zip(clases[cerca].tolist(), destino[cerca].tolist()))
+        self.permutaciones[cid] = permutacion
+        if cid in self.formas:
+            self.formas[cid] = {permutacion[c]: v for c, v in self.formas[cid].items() if c in permutacion}
+        return True
+
+
     def resumen(self):
-        return f"| descartados {sorted(self.descartados)} | sospechosos {sorted(self.sospechosos)}"
+        return f"| descartados {sorted(self.descartados)} | sospechosos {sorted(self.sospechosos)} | reetiquetados {sorted(self.permutaciones)}"

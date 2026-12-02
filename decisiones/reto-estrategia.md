@@ -193,7 +193,7 @@ los embeddings (centrar + L2: +0,02 puntos con RDA).
 
 # Versión 4: RDA de bajo rango (la forma de cada clase en sus propias direcciones)
 
-**Estado:** confirmada con el simulador. Es la configuración actual de `configs/reto.yaml`.
+**Estado:** confirmada con el simulador (sustituida por la versión 5).
 
 ## Diagnóstico
 
@@ -242,3 +242,91 @@ las r direcciones en las que **cada clase** más se aparta de la forma común da
 | «Todo a la clase 0» | 80,5 % | **81,9 %** |
 
 Ningún cliente honrado marcado en ninguna prueba. ~20 s por semilla en el contenedor de pruebas.
+
+---
+
+# Versión 5: RDA + regresión logística entrenada con un paso de DANE
+
+**Estado:** confirmada con el simulador (12 semillas sin atacantes y los ataques de
+`scripts/reto_ataques.py`). Es la configuración actual de `configs/reto.yaml`.
+
+## Diagnóstico
+
+En centralizado (los 45.000 ejemplos de entrenamiento), el RDA llega al 83,2 % y una regresión
+logística al 82,7 %, pero la media de los dos llega al **84,5 %**: uno es generativo y el otro
+discriminativo, así que se equivocan en ejemplos distintos. Probado y descartado para conseguir esa
+segunda opinión en federado:
+
+| Alternativa | Resultado |
+|---|---|
+| MLP con FedAvg (20 rondas, α = 0,05), con o sin ajuste de logits / NTD / momento en el servidor | 72–76 % sola; no mejora la mezcla |
+| MLP entrenada en el servidor con ejemplos sintéticos de las gaussianas | 80 % sola; no mejora la mezcla |
+| Logística con FedAvg desde una inicialización sintética | la mezcla no pasa de +0,3 |
+| Corrección del cociente de densidades real/gaussiana por clase | no mejora |
+| Mezclas de gaussianas por clase (MDA), t de Student, formas de clases vecinas, contracción espectral | no mejoran el RDA |
+
+Lo que sí funciona: el gradiente de la pérdida logística en los datos de un cliente es una suma sobre
+todos sus ejemplos (un estadístico agregado, como las sumas por clase) y cabe en 39 KB en int8.
+
+## Decisión
+
+1. **Logística sintética.** Desde la ronda 2 y cada 3 rondas, el servidor saca 100 ejemplos
+   sintéticos por clase de las gaussianas que ya conoce (media de cada clase y su forma, o la común si
+   aún no la tiene) y entrena con ellos una regresión logística (L-BFGS). Viaja en el modelo global
+   (`lr_pesos`, con la estandarización `lr_centro` / `lr_escala`).
+2. **Cliente.** Además de lo de la v4, sube el gradiente de la entropía cruzada en sus datos reales en
+   ese punto: 100 × 385 en int8 con una escala por fila, y la columna del sesgo también en float32
+   para comprobarla.
+3. **Paso final (DANE; Shamir, Srebro y Zhang, 2014).** En la última ronda el servidor resuelve
+
+   min_W L_sint(W) + ⟨Σ_k (g_k,real − g_k,sint), W⟩ / N + μ/2 ‖W − W_t‖²
+
+   donde g_k,sint es el gradiente sintético con las mismas cuentas por clase que el cliente k, en el
+   mismo punto en que el cliente calculó el suyo. La parte sintética aporta la curvatura y la corrección
+   lineal lo que los datos reales tienen de no gaussiano. Solo un paso: con más pasos diverge (la
+   curvatura sintética es menor que la real). En un simulador con datos exactos, este paso llega a lo
+   mismo que una logística entrenada en centralizado con los clientes vistos (83,7 % frente a 83,8 % en
+   la mezcla).
+4. **Modelo final (`rda2lr`):** 0,6 · log_softmax(RDA / 1,5) + 0,4 · log_softmax(logística). A la
+   logística se le quita la frecuencia de cada clase entre lo visto (el test está equilibrado) y al RDA
+   se le suma d / (2 n_c) al sesgo (sin eso, las clases con pocos ejemplos se predecían un 5 % menos de
+   lo que aparecen).
+
+Cambios de apoyo:
+
+- **Presupuesto.** La dispersión solo la mandan los clientes nuevos hasta que hay 40 fiables
+  (`pedir_dispersion`); con eso la covarianza común ya está bien estimada y el gradiente cabe sin
+  quitar formas (con presupuesto ilimitado se gana solo 0,04 puntos). Lo opcional (dispersión,
+  gradiente, formas) solo se mete si cabe: con etiquetas aleatorias un cliente tiene las 100 clases y
+  antes se pasaba del límite, lo que habría hecho fallar el envío.
+- **Medias en vez de sumas.** En float16, las sumas se desbordan si un ataque las multiplica por 100;
+  las medias aguantan hasta ~2.000 (la corrección de k se hace por separado en medias y cuentas).
+- **Etiquetas permutadas.** Si las medias de un cliente sospechoso caen cada una cerca de la de otra
+  clase distinta (una permutación que explica ≥ 80 % de sus ejemplos), se reetiqueta y sus datos
+  vuelven a contar para el RDA (su gradiente no se usa).
+- **Int8 invertidos.** Si un ataque cambia el signo también de los int8, el producto int8 × escala no
+  cambia de signo: se prueba con el signo contrario en lugar de descartar al cliente.
+- **Red de seguridad.** Si la corrección de un cliente (dividida por su nº de ejemplos) es más de 10
+  veces la mediana, no entra en el paso final (un ataque que no se haya detectado no puede dominarlo).
+
+## Resultados (validación de `reto.py`)
+
+| Escenario | v4 | **v5** |
+|---|---|---|
+| Sin atacantes, semillas 0–11 | 82,4 % | **83,2 %** (mejora en las 12) |
+| 20 % atacantes, `mezcla` (semillas 0–2) | 82,1 % | **82,9 %** |
+| 20 % atacantes, `ruido` (semillas 0–2) | 81,8 % | **82,4 %** |
+| 20 % `permutar` / `desplazar` (0–2) | — | **83,1 %** / **83,1 %** (se reetiquetan) |
+| 20 % `invertir` / `escalar` ×10 / ×1000 (0–2) | — | **83,3 %** / **83,3 %** / **83,2 %** |
+| 20 % `aleatorias` (0–2) | — | 82,5 % |
+| `mezcla` también sobre enteros / 30 % atacantes (0–2) | — | 82,9 % / 82,7 % |
+
+Ningún cliente honrado marcado ni reetiquetado en ninguna prueba. ~22 s por semilla en el contenedor
+de pruebas (2 CPU), frente a ~16 s de la v4.
+
+## Fuentes (v5)
+
+- Shamir, Srebro y Zhang. *Communication-Efficient Distributed Optimization using an Approximate
+  Newton-type Method* (DANE). ICML 2014. https://arxiv.org/abs/1312.7853
+- Menon et al. *Long-tail learning via logit adjustment*. ICLR 2021 (quitar la frecuencia de las
+  clases). https://arxiv.org/abs/2007.07314

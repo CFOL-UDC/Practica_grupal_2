@@ -69,7 +69,8 @@ def test_cliente_sube_estadisticos_correctos():
     m = y < 3
     estado = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5).local_train(nn.Linear(D, C)).state_dict
     assert estado["cuentas"].tolist() == [60, 60, 60] + [0] * 7
-    assert torch.allclose(estado["sumas"], torch.stack([x[y == c].sum(0) for c in range(3)]), atol=1e-3)
+    # v5: se suben las medias de cada clase (aguantan mejor que las multipliquen por un factor grande)
+    assert torch.allclose(estado["medias"], torch.stack([x[y == c].mean(0) for c in range(3)]), atol=1e-4)
     assert torch.allclose(estado["dispersion"], estado["dispersion"].T)
 
 
@@ -78,7 +79,7 @@ def test_no_sube_sumas_de_clases_con_pocos_ejemplos():
     m = (y == 0) | ((y == 1) & (torch.arange(len(y)) % 60 == 0))  # clase 1: un solo ejemplo
     estado = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5).local_train(nn.Linear(D, C)).state_dict
     assert estado["cuentas"][1] == 1
-    assert estado["sumas"].shape[0] == 1  # solo la clase 0
+    assert estado["medias"].shape[0] == 1  # solo la clase 0
 
 
 def test_payload_cabe_en_el_presupuesto_con_todas_las_clases():
@@ -131,12 +132,24 @@ def test_envio_con_ruido_se_descarta():
     assert agregador.descartados == {2}
 
 
-def test_etiquetas_cambiadas_se_detectan():
+def test_etiquetas_desplazadas_se_reetiquetan():
+    # v5: si las etiquetas de un cliente son una permutacion de las reales, se recuperan sus datos
     x, y = nubes()
     agregador = LDARobusto()
     estado = ronda(clientes(x, y, GRUPOS, {3: lambda yc: (yc + 1) % C}), agregador)
-    assert 3 in agregador.sospechosos
-    assert not (agregador.sospechosos - {3})
+    assert agregador.permutaciones == {3: {7: 6, 8: 7, 9: 8}}  # el cliente 3 tiene las clases 6, 7 y 8
+    assert not agregador.sospechosos
+    xt, yt = nubes(semilla=1)
+    assert accuracy(estado, xt, yt) > 0.95
+
+
+def test_etiquetas_aleatorias_se_detectan():
+    x, y = nubes()
+    g = torch.Generator().manual_seed(1)
+    agregador = LDARobusto()
+    estado = ronda(clientes(x, y, GRUPOS, {3: lambda yc: torch.randint(0, C, yc.shape, generator=g)}), agregador)
+    assert agregador.sospechosos | agregador.descartados == {3}  # (aqui la traza de su dispersion ya lo delata)
+    assert not agregador.permutaciones
     xt, yt = nubes(semilla=1)
     assert accuracy(estado, xt, yt) > 0.95
 
@@ -247,5 +260,107 @@ def test_rda2_usa_las_formas_y_descarta_las_manipuladas():
     ronda_rda(cls, agregador, modelo, ruido)  # 2ª ronda: las formas
     assert agregador.descartados == {4}
     assert modelo.valores.abs().sum() > 0
+    xt, yt = nubes(semilla=1)
+    assert (modelo(xt).argmax(1) == yt).float().mean() > 0.95
+
+
+# ---- Version 5: RDA + regresion logistica (DANE) ----
+
+from fl.aggregators.rda_logistica import RDALogistica
+from fl.reto_models import ModeloRDALogistica
+
+
+def test_modelo_rda2lr_sin_logistica_es_el_rda2():
+    modelo = ModeloRDALogistica(D, C, 4)
+    with torch.no_grad():
+        modelo.weight.normal_()
+        modelo.bias.normal_()
+        modelo.lr_pesos.normal_()
+    x = torch.randn(7, D)
+    assert torch.allclose(modelo(x), x @ modelo.weight.T + modelo.bias)  # lr_mezcla = [0, 1]: solo el RDA
+    with torch.no_grad():
+        modelo.lr_mezcla.copy_(torch.tensor([0.4, 1.5]))
+    z = torch.cat([x, torch.ones(7, 1)], 1) @ modelo.lr_pesos.T
+    rda = x @ modelo.weight.T + modelo.bias
+    esperado = 0.6 * torch.log_softmax(rda / 1.5, 1) + 0.4 * torch.log_softmax(z, 1)
+    assert torch.allclose(modelo(x), esperado, atol=1e-5)
+
+
+def test_gradiente_del_cliente_es_el_de_la_perdida():
+    x, y = nubes()
+    m = y < 4
+    cliente = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5)
+    modelo = ModeloRDALogistica(D, C, 4)
+    with torch.no_grad():
+        modelo.lr_pesos.normal_(std=0.1)
+        modelo.lr_centro.normal_()
+        modelo.lr_escala.uniform_(1, 2)
+    g = cliente.local_train(modelo).state_dict["lr_grad"]
+    W = modelo.lr_pesos.clone().requires_grad_(True)
+    z = torch.cat([(x[m] - modelo.lr_centro) / modelo.lr_escala, torch.ones(int(m.sum()), 1)], 1)
+    torch.nn.functional.cross_entropy(z @ W.T, y[m], reduction="sum").backward()
+    assert torch.allclose(g, W.grad, atol=1e-3)
+
+
+def test_cliente_v5_cabe_en_el_presupuesto():
+    g = torch.Generator().manual_seed(0)
+    x = torch.randn(3000, 384, generator=g)
+    y = torch.arange(100).repeat_interleave(30)  # el peor caso: las 100 clases
+    cliente = ClienteEstadisticos(0, TensorDataset(x, y), minimo=5, rango=24)
+    modelo = ModeloRDALogistica(384, 100, 128)
+    modelo.blanqueo.copy_(torch.eye(384))
+    modelo.lr_pesos.normal_()
+    codec = estadisticosCodeDecode()
+    for _ in range(3):  # primera vez (medias, dispersion, gradiente y formas) y las siguientes
+        payload = codec.encode(cliente.local_train(modelo).state_dict, modelo.state_dict())
+        assert sum(t.numel() * t.element_size() for t in payload.values()) <= 160 * 1024
+
+
+def actualizacion_con_gradiente():
+    x, y = nubes()
+    m = y < 4
+    cliente = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5)
+    modelo = ModeloRDALogistica(D, C, 4)
+    with torch.no_grad():
+        modelo.lr_pesos.normal_(std=0.1)
+    codec = estadisticosCodeDecode()
+    u = cliente.local_train(modelo)
+    exacto = u.state_dict["lr_grad"].clone()
+    return u, codec, codec.encode(u.state_dict, modelo.state_dict()), exacto
+
+
+def test_gradiente_invertido_o_exagerado_se_corrige():
+    u, codec, payload, exacto = actualizacion_con_gradiente()
+    agregador = RDALogistica()
+    for ataque in [lambda v: v * 10, lambda v: -v]:
+        u.state_dict = codec.decode({k: ataque(v) if v.is_floating_point() else v for k, v in payload.items()}, {})
+        g, cuentas = agregador.comprobar_gradiente(u)
+        assert torch.allclose(g.float(), exacto, atol=exacto.abs().max().item() / 100)
+    # tambien si invierten los int8 (el producto int8 * escala no cambia de signo)
+    u.state_dict = codec.decode({k: -v for k, v in payload.items()}, {})
+    g, cuentas = agregador.comprobar_gradiente(u)
+    assert torch.allclose(g.float(), exacto, atol=exacto.abs().max().item() / 100)
+
+
+def test_gradiente_con_ruido_se_descarta():
+    u, codec, payload, exacto = actualizacion_con_gradiente()
+    g = torch.Generator().manual_seed(0)
+    ruido = {k: v + 0.1 * v.abs().max() * torch.randn(v.shape, generator=g) if v.is_floating_point() else v
+             for k, v in payload.items()}
+    u.state_dict = codec.decode(ruido, {})
+    assert RDALogistica().comprobar_gradiente(u) is False
+
+
+def test_rda2lr_de_extremo_a_extremo():
+    x, y = nubes()
+    cls = clientes(x, y, GRUPOS)
+    for c in cls:
+        c.rango = 4
+    modelo = ModeloRDALogistica(D, C, 8)
+    agregador = RDALogistica(clientes_para_fijar=len(GRUPOS), rondas=4, desde=1, cada=1, muestras=50,
+                             muestras_final=100, dispersiones=4)
+    for _ in range(4):  # LDA y blanqueo; logistica; formas y gradientes; paso final
+        ronda_rda(cls, agregador, modelo)
+    assert agregador.gradientes and float(modelo.lr_mezcla[0]) > 0
     xt, yt = nubes(semilla=1)
     assert (modelo(xt).argmax(1) == yt).float().mean() > 0.95

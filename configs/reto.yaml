@@ -6,24 +6,31 @@
 #
 # Estrategia (decisiones/reto-estrategia.md): los clientes suben estadísticos de sus datos
 # (ClienteEstadisticos) y el servidor calcula en forma cerrada el clasificador, descartando a los
-# clientes cuyo envío está manipulado o cuyas etiquetas no son coherentes.
+# clientes cuyo envío está manipulado o cuyas etiquetas no son coherentes. En la v5 se le suma una
+# regresión logística entrenada con un paso de DANE (gradientes reales + ejemplos sintéticos).
 #   - Versión 1 (LDA):           model.name=linear, server.aggregator=lda_robusto
 #   - Versiones 2 y 3 (RDA):     model.name=rda,    server.aggregator=rda_robusto
-#   - Versión 4 (RDA bajo rango): model.name=rda2,  server.aggregator=rda_bajo_rango   <- la actual
+#   - Versión 4 (RDA bajo rango): model.name=rda2,  server.aggregator=rda_bajo_rango
+#   - Versión 5 (RDA + logística con DANE): model.name=rda2lr, server.aggregator=rda_logistica   <- la actual
 
 model:
-  name: rda2              # lo interpreta fl/reto_models.py
+  name: rda2lr            # lo interpreta fl/reto_models.py
   rango: 128              # direcciones propias de cada clase en el modelo final
 
 client:
-  estadisticos: true      # el cliente no entrena con SGD: sube cuentas, sumas, dispersión y formas
-  rango: 16               # direcciones propias que manda el cliente de cada una de sus clases
+  estadisticos: true      # el cliente no entrena con SGD: sube cuentas, medias, dispersión, formas y gradiente
+  rango: 24               # direcciones propias que manda el cliente de cada una de sus clases
 
 server:
-  aggregator: rda_bajo_rango
-  codec: estadisticos     # dispersión y formas en int8 + sumas en float16 (< 160 KiB)
+  aggregator: rda_logistica
+  codec: estadisticos     # dispersión, formas y gradiente en int8 + medias en float16 (< 160 KiB)
   contraccion: 0.01
   umbral_coherencia: 0.5
   minimo_clase: 5
-  mezcla: 0.1             # cuánto de la forma propia de cada clase (0 = LDA)
+  mezcla: 0.13            # cuánto de la forma propia de cada clase (0 = LDA)
   fijar_con: 30           # con cuántos clientes fiables se fija el blanqueo
+  lr_desde: 2             # v5: la primera logística se manda tras la ronda 2
+  lr_cada: 3              # y se reentrena con sintéticos cada 3 rondas
+  lr_mu: 0.003            # término proximal del paso final de DANE
+  lr_temperatura: 1.5     # mezcla final: (1 - peso) * log_softmax(RDA / temperatura) + peso * log_softmax(logística)
+  lr_peso: 0.4
