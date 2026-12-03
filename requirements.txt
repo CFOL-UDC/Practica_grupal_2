@@ -4,3 +4,5 @@ numpy
 pyyaml
 matplotlib
 pytest
+river
+scikit-learn
