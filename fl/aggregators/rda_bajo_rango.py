@@ -159,13 +159,26 @@ class RDABajoRango(LDARobusto):
         correccion = torch.linalg.inv(mezcladas) - comun_inv
         ajuste = -0.5 * (torch.linalg.slogdet(mezcladas)[1] - logdet_comun)
 
-        # La pasamos al espacio original y nos quedamos con sus direcciones principales
-        correccion = w @ correccion @ w
-        valores, vectores = torch.linalg.eigh(correccion)
         rango = nuevo["vectores"].shape[1]
-        mejores = torch.argsort(valores.abs(), dim=1, descending=True)[:, :rango]
-        valores = torch.gather(valores, 1, mejores)
-        vectores = torch.gather(vectores, 2, mejores.unsqueeze(1).expand(-1, d, -1)).transpose(1, 2)
+        if "ridge_pesos" in nuevo:
+            # Ordenar las direcciones con la misma escala de varianza que los datos.
+            espectro, base = torch.linalg.eigh(comun)
+            normalizar = base * espectro.clamp_min(1e-10).rsqrt()
+            relativas = normalizar.T @ mezcladas @ normalizar
+            varianzas, direcciones = torch.linalg.eigh(relativas)
+            delta = varianzas.reciprocal() - 1
+            mejores = delta.abs().topk(rango, dim=1).indices
+            valores = delta.gather(1, mejores)
+            seleccion = direcciones.gather(2, mejores[:, None, :].expand(-1, d, -1))
+            vectores = (w @ normalizar @ seleccion).transpose(1, 2)
+            ajuste = -.5 * varianzas.gather(1, mejores).log().sum(1)
+        else:
+            # Selección usada por el RDA original.
+            correccion = w @ correccion @ w
+            valores, vectores = torch.linalg.eigh(correccion)
+            mejores = torch.argsort(valores.abs(), dim=1, descending=True)[:, :rango]
+            valores = torch.gather(valores, 1, mejores)
+            vectores = torch.gather(vectores, 2, mejores.unsqueeze(1).expand(-1, d, -1)).transpose(1, 2)
 
         if not (torch.isfinite(valores).all() and torch.isfinite(vectores).all() and torch.isfinite(ajuste).all()):
             return None

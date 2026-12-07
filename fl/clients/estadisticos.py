@@ -1,9 +1,11 @@
 """Cliente del reto: en vez de entrenar, sube estadísticos de sus datos para calcular un LDA."""
 
 import torch
+import torch.nn.functional as F
 from torch import nn
 
 from fl.clients.base import Client, ClientUpdate
+from fl.reto_ridge import bytes_ridge, comprimir_ridge
 
 
 class ClienteEstadisticos(Client):
@@ -18,10 +20,37 @@ class ClienteEstadisticos(Client):
 
         # Para RDA: el cliente se acuerda de lo que ya ha mandado (vive toda la simulacion)
         self.enviado = False
+        self.ridge_enviado = False
         self.formas_enviadas = set()
         self.minimo_forma = 10  # la forma de una clase necesita mas ejemplos que su media
+        self.umbral_ejemplo = 0.9  # ninguna fila ni direccion que se suba puede tener un coseno mayor con un solo ejemplo
         self.presupuesto = 160 * 1024  # bytes que se pueden subir por ronda (lo fija el reto)
         self.rango = rango  # RDA de bajo rango: cuantas direcciones propias manda de cada clase
+
+    def gradiente_agregado(self, z, y, presentes, pesos, intentos=40):
+        '''Gradiente de la entropia cruzada en W_t, sumado sobre los ejemplos de las clases de 'presentes'.
+
+        Es una suma sobre muchos ejemplos, pero sus pesos (p - y) se concentran en los ejemplos que el
+        modelo confunde: una fila puede quedar casi encima de un solo ejemplo. Si alguna fila tiene un
+        coseno mayor que 'umbral_ejemplo' (el maximo que alcanzan las medias de clase) con un ejemplo, ese ejemplo
+        se quita de la suma y se repite. Devuelve (gradiente, cuentas por clase de los ejemplos usados),
+        o (None, None) si no queda nada que mandar.'''
+
+        usar = presentes[y].clone()
+        for _ in range(intentos):
+            indices = torch.nonzero(usar).flatten()
+            if len(indices) == 0:
+                return None, None
+            a, etiquetas = z[indices], y[indices]
+            p = torch.softmax(a @ pesos.T, 1)
+            p[torch.arange(len(etiquetas)), etiquetas] -= 1
+            g = p.T @ a
+            coseno = (F.normalize(g[:, :-1], dim=1) @ F.normalize(a[:, :-1], dim=1).T).abs()
+            cercanas = coseno.amax(1) > self.umbral_ejemplo
+            if not cercanas.any():
+                return g, torch.bincount(etiquetas, minlength=len(presentes)).double()
+            usar[indices[coseno[cercanas].argmax(1)]] = False
+        return None, None
 
     def local_train(self, global_model: nn.Module) -> ClientUpdate:
         '''Devuelve los estadisticos del cliente en vez de pesos entrenados'''
@@ -74,15 +103,16 @@ class ClienteEstadisticos(Client):
         # v5: si el modelo trae una regresion logistica, mandamos el gradiente de la perdida en nuestros
         # datos en ese punto (una suma sobre todos nuestros ejemplos, como las sumas por clase), si cabe
         lr_pesos = global_model.state_dict().get("lr_pesos")
-        tam = 0 if lr_pesos is None else lr_pesos.numel() + 8 * lr_pesos.shape[0]  # int8 + escala y sesgo en float32
+        tam = 0 if lr_pesos is None else lr_pesos.numel() + 12 * lr_pesos.shape[0]  # int8 + escala, sesgo y clases en float32
         if lr_pesos is not None and lr_pesos.abs().sum() > 0 and ocupado + tam <= self.presupuesto - margen:
             estado = global_model.state_dict()
             z = (x - estado["lr_centro"].double()) / estado["lr_escala"].double()
             z = torch.cat([z, torch.ones(len(z), 1, dtype=torch.float64)], 1)
-            p = torch.softmax(z @ lr_pesos.double().T, 1)
-            p[torch.arange(len(y)), y] -= 1
-            estadisticos["lr_grad"] = (p.T @ z).float()
-            ocupado += tam
+            gradiente, usadas = self.gradiente_agregado(z, y, presentes, lr_pesos.double())
+            if gradiente is not None:
+                estadisticos["lr_grad"] = gradiente.float()
+                estadisticos["lr_grad.cuentas"] = usadas.float()
+                ocupado += tam
 
         # RDA: si el modelo global ya trae las direcciones, mandamos la forma de nuestras clases
         if proyeccion is not None and proyeccion.abs().sum() > 0:
@@ -98,6 +128,18 @@ class ClienteEstadisticos(Client):
                 estadisticos["vectores"] = vectores.float()
                 estadisticos["valores"] = valores.float()
                 estadisticos["formas.clases"] = clases.float()
+                ocupado += vectores.numel() + 8 * valores.numel() + 4 * len(clases)
+
+        # El ridge usa el espacio que sobra de la estrategia por pares.
+        frecuencias = global_model.state_dict().get("ridge_frecuencias")
+        if frecuencias is not None and not self.ridge_enviado:
+            seleccion = cuentas >= max(5, self.minimo)
+            dim = x.shape[1] + frecuencias.shape[1]
+            tam = bytes_ridge(dim, int(seleccion.sum()))
+            if seleccion.any() and ocupado + tam <= self.presupuesto - margen:
+                fases = global_model.state_dict()["ridge_fases"]
+                estadisticos.update(comprimir_ridge(x.float(), y, cuentas, seleccion, frecuencias, fases))
+                self.ridge_enviado = True
 
         return ClientUpdate(self.cid, estadisticos, self.n_samples, {})
 
@@ -117,7 +159,7 @@ class ClienteEstadisticos(Client):
 
         # Con el blanqueo la forma comun es una esfera (la identidad)
         z = x @ blanqueo
-        vectores, valores = [], []
+        vectores, valores, enviadas = [], [], []
         for c in clases.tolist():
             zc = z[y == c]
             centrados = zc - zc.mean(0)
@@ -126,13 +168,20 @@ class ClienteEstadisticos(Client):
             # Nos quedamos con las r direcciones en las que mas difiere de la esfera
             dif, direcciones = torch.linalg.eigh(forma - torch.eye(d, dtype=torch.float64))
             mejores = torch.argsort(dif.abs(), descending=True)[:r]
-            vectores.append(direcciones[:, mejores].T)
-            valores.append(dif[mejores])
             self.formas_enviadas.add(c)
 
+            # Con pocos ejemplos, una direccion puede quedar casi encima de un ejemplo concreto (y su valor
+            # da su distancia a la media): si pasa, la forma de esta clase no se manda
+            coseno = (F.normalize(direcciones[:, mejores].T, dim=1) @ F.normalize(centrados, dim=1).T).abs()
+            if coseno.max() > self.umbral_ejemplo:
+                continue
+            vectores.append(direcciones[:, mejores].T)
+            valores.append(dif[mejores])
+            enviadas.append(c)
+
         if vectores:
-            return torch.stack(vectores), torch.stack(valores), clases
-        return torch.zeros(0, r, d), torch.zeros(0, r), clases
+            return torch.stack(vectores), torch.stack(valores), torch.tensor(enviadas)
+        return torch.zeros(0, r, d), torch.zeros(0, r), torch.zeros(0, dtype=torch.long)
 
     def formas(self, x, y, cuentas, proyeccion, ocupado):
         '''Dispersion de cada clase en las direcciones del servidor, las que quepan en el presupuesto'''

@@ -174,7 +174,14 @@ class LDARobusto(Aggregator):
 
         # Regularizamos (shrinkage)
         d = covarianza.shape[0]
-        covarianza = covarianza + self.contraccion * torch.trace(covarianza) / d * torch.eye(d, dtype=torch.float64)
+        identidad = torch.eye(d, dtype=torch.float64)
+        varianza_media = (torch.trace(covarianza) / d).clamp_min(1e-8)
+        covarianza = covarianza + self.contraccion * varianza_media * identidad
+        _, fallo = torch.linalg.cholesky_ex(covarianza)
+        if fallo:
+            # La cuantización puede llevar autovalores pequeños por debajo de cero.
+            minimo = torch.linalg.eigvalsh(covarianza)[0]
+            covarianza = covarianza + (-minimo + .001 * varianza_media) * identidad
         precision = torch.linalg.inv(covarianza)
 
         pesos = medias @ precision
@@ -237,7 +244,7 @@ class LDARobusto(Aggregator):
                 todos = fiables + cambiados
                 _, _, precision = self.lda(todos)
                 puntos = self.coherencia(todos, precision)
-                fiables = [c for c in todos if puntos[c] >= self.umbral]
+                fiables = [c for c in todos if puntos[c] >= self.umbral] or fiables
                 self.sospechosos = set(self.estadisticos) - set(fiables)
 
         # 3. LDA con los fiables y lo metemos en el modelo lineal

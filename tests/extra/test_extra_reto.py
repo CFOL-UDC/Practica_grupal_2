@@ -290,6 +290,7 @@ def test_gradiente_del_cliente_es_el_de_la_perdida():
     x, y = nubes()
     m = y < 4
     cliente = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5)
+    cliente.umbral_ejemplo = 1.01  # en 16 dimensiones el umbral de 384 no tiene sentido
     modelo = ModeloRDALogistica(D, C, 4)
     with torch.no_grad():
         modelo.lr_pesos.normal_(std=0.1)
@@ -320,6 +321,7 @@ def actualizacion_con_gradiente():
     x, y = nubes()
     m = y < 4
     cliente = ClienteEstadisticos(0, TensorDataset(x[m], y[m]), minimo=5)
+    cliente.umbral_ejemplo = 1.01
     modelo = ModeloRDALogistica(D, C, 4)
     with torch.no_grad():
         modelo.lr_pesos.normal_(std=0.1)
@@ -356,6 +358,7 @@ def test_rda2lr_de_extremo_a_extremo():
     cls = clientes(x, y, GRUPOS)
     for c in cls:
         c.rango = 4
+        c.umbral_ejemplo = 1.01
     modelo = ModeloRDALogistica(D, C, 8)
     agregador = RDALogistica(clientes_para_fijar=len(GRUPOS), rondas=4, desde=1, cada=1, muestras=50,
                              muestras_final=100, dispersiones=4)
@@ -364,3 +367,51 @@ def test_rda2lr_de_extremo_a_extremo():
     assert agregador.gradientes and float(modelo.lr_mezcla[0]) > 0
     xt, yt = nubes(semilla=1)
     assert (modelo(xt).argmax(1) == yt).float().mean() > 0.95
+
+
+# --------------------------------------------------------------------------------------------------
+# Nada de lo que se sube puede quedar casi encima de un ejemplo concreto
+
+
+def cliente_384(semilla=0):
+    """Un cliente con embeddings de 384 dimensiones y clases de 1, 2, 6 y 40 ejemplos."""
+    g = torch.Generator().manual_seed(semilla)
+    centros = torch.randn(4, 384, generator=g)
+    y = torch.tensor([0] * 1 + [1] * 2 + [2] * 6 + [3] * 40)
+    x = centros[y] + 0.8 * torch.randn(len(y), 384, generator=g)
+    return ClienteEstadisticos(0, TensorDataset(x, y), minimo=5), x, y
+
+
+def test_gradiente_no_usa_clases_con_menos_del_minimo():
+    cliente, x, y = cliente_384()
+    modelo = ModeloRDALogistica(384, 4, 4)
+    with torch.no_grad():
+        modelo.lr_pesos.normal_(std=0.05)
+    estado = cliente.local_train(modelo).state_dict
+    usadas = estado["lr_grad.cuentas"]
+    assert usadas[0] == 0 and usadas[1] == 0  # las clases de 1 y 2 ejemplos no entran
+    assert (usadas[2:] <= torch.tensor([6.0, 40.0])).all()
+
+
+def test_ninguna_fila_del_gradiente_queda_encima_de_un_ejemplo():
+    cliente, x, y = cliente_384()
+    modelo = ModeloRDALogistica(384, 4, 4)
+    with torch.no_grad():
+        modelo.lr_pesos.normal_(std=0.05)
+    estado = cliente.local_train(modelo).state_dict
+    g = estado["lr_grad"][:, :-1]
+    z = (x - modelo.lr_centro) / modelo.lr_escala
+    coseno = (torch.nn.functional.normalize(g, dim=1) @ torch.nn.functional.normalize(z, dim=1).T).abs()
+    assert coseno.max() <= cliente.umbral_ejemplo + 1e-6
+
+
+def test_servidor_usa_las_cuentas_del_gradiente():
+    u, codec, payload, exacto = actualizacion_con_gradiente()
+    u.state_dict = codec.decode(payload, {})
+    g, cuentas = RDALogistica().comprobar_gradiente(u)
+    assert torch.equal(cuentas.float(), u.state_dict["lr_grad.cuentas"].float())
+    # unas cuentas imposibles (mas ejemplos usados de los que hay) se rechazan
+    falso = dict(payload)
+    falso["lr_grad.cuentas"] = payload["lr_grad.cuentas"] + 1000
+    u.state_dict = codec.decode(falso, {})
+    assert RDALogistica().comprobar_gradiente(u) is False

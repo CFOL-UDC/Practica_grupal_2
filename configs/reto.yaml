@@ -11,10 +11,12 @@
 #   - Versión 1 (LDA):           model.name=linear, server.aggregator=lda_robusto
 #   - Versiones 2 y 3 (RDA):     model.name=rda,    server.aggregator=rda_robusto
 #   - Versión 4 (RDA bajo rango): model.name=rda2,  server.aggregator=rda_bajo_rango
-#   - Versión 5 (RDA + logística con DANE): model.name=rda2lr, server.aggregator=rda_logistica   <- la actual
+#   - Versión 5 (RDA + logística con DANE): model.name=rda2lr, server.aggregator=rda_logistica
+
+#   - RDA por pares y ridge: estadísticos agregados, calibración por clase y protección ante ráfagas.
 
 model:
-  name: rda2lr            # lo interpreta fl/reto_models.py
+  name: rda_ridge          # lo interpreta fl/reto_models.py
   rango: 128              # direcciones propias de cada clase en el modelo final
 
 client:
@@ -31,6 +33,7 @@ server:
   fijar_con: 30           # con cuántos clientes fiables se fija el blanqueo
   lr_desde: 2             # v5: la primera logística se manda tras la ronda 2
   lr_cada: 3              # y se reentrena con sintéticos cada 3 rondas
-  lr_mu: 0.003            # término proximal del paso final de DANE
+  lr_muestras_final: 512
+  lr_mu: 0.0015            # término proximal del paso final de DANE
   lr_temperatura: 1.5     # mezcla final: (1 - peso) * log_softmax(RDA / temperatura) + peso * log_softmax(logística)
-  lr_peso: 0.4
+  lr_peso: 0.47

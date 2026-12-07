@@ -9,6 +9,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from fl.reto_pares import aplicar_pares
+from fl.reto_ridge import caracteristicas, mapa_fourier
 from fl.utils import Config
 
 IN_FEATURES, N_CLASSES = 384, 100
@@ -25,6 +27,10 @@ def build_reto_model(cfg: Config) -> nn.Module:
         return ModeloRDA(IN_FEATURES, N_CLASSES, cfg.get("direcciones", 160))
     if cfg.name == "rda2":
         return ModeloRDABajoRango(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
+    if cfg.name == "rda_ridge":
+        return ModeloRidge(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
+    if cfg.name == "rda_pares":
+        return ModeloRDAPares(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
     if cfg.name == "rda2lr":
         return ModeloRDALogistica(IN_FEATURES, N_CLASSES, cfg.get("rango", 128))
     raise ValueError(f"Modelo desconocido: {cfg.name!r}")
@@ -107,3 +113,77 @@ class ModeloRDALogistica(ModeloRDABajoRango):
         z = (x - self.lr_centro) / self.lr_escala
         logistica = z @ self.lr_pesos[:, :-1].T + self.lr_pesos[:, -1]
         return (1 - peso) * torch.log_softmax(rda / temperatura, 1) + peso * torch.log_softmax(logistica, 1)
+
+class ModeloRDAPares(ModeloRDALogistica):
+    """RDA y logística con discriminantes entre las clases más probables."""
+
+    def __init__(self, dim, n_clases, rango):
+        super().__init__(dim, n_clases, rango)
+        self.register_buffer("pesos_pares", torch.empty(0, n_clases, dim + 1))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        nombre = prefix + "pesos_pares"
+        if nombre in state_dict:
+            self.pesos_pares = torch.empty_like(state_dict[nombre])
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+    def forward(self, x):
+        base = super().forward(x)
+        if not self.pesos_pares.numel():
+            return base
+        return aplicar_pares(x, base, self.pesos_pares)
+
+class ModeloRidge(ModeloRDAPares):
+    """Conserva el RDA por pares y combina sus puntuaciones con el ridge federado."""
+
+    def __init__(self, dim, n_clases, rango):
+        super().__init__(dim, n_clases, rango)
+        frecuencias, fases = mapa_fourier(dim, 96)
+        self.register_buffer("ridge_frecuencias", frecuencias)
+        self.register_buffer("ridge_fases", fases)
+        self.register_buffer("ridge_pesos", torch.zeros(dim + len(fases), n_clases))
+        self.register_buffer("ridge_sesgo", torch.zeros(n_clases))
+        self.register_buffer("ridge_prior", torch.zeros(n_clases))
+        self.register_buffer("ridge_n_clase", torch.zeros(n_clases))
+        self.register_buffer("ridge_n_formas", torch.zeros(n_clases))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        # Los estados anteriores se pueden cargar con la calibración desactivada.
+        state_dict.setdefault(prefix + "ridge_n_clase", torch.zeros_like(self.ridge_n_clase))
+        state_dict.setdefault(prefix + "ridge_n_formas", torch.zeros_like(self.ridge_n_formas))
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+    def forward(self, x):
+        rda = ModeloRDABajoRango.forward(self, x)
+        peso, temperatura = self.lr_mezcla
+        base = rda
+        if peso > 0:
+            z = (x - self.lr_centro) / self.lr_escala
+            logits = z @ self.lr_pesos[:, :-1].T + self.lr_pesos[:, -1]
+            rda = torch.log_softmax(rda / temperatura, 1)
+            logistica = torch.log_softmax(logits, 1)
+            base = (1 - peso) * rda + peso * logistica
+
+        vistas = self.ridge_prior > 0
+        if vistas.sum() >= 2:
+            z = caracteristicas(x, self.ridge_frecuencias, self.ridge_fases)
+            # Atenuar el efecto de la frecuencia de clase en los clientes seleccionados.
+            prior = self.ridge_prior[vistas]
+            ridge = (z @ self.ridge_pesos[:, vistas] + self.ridge_sesgo[vistas] - prior) / prior.pow(.8)
+            ridge = (ridge - ridge.mean(1, keepdim=True)) / ridge.std(1, keepdim=True).clamp_min(1e-5)
+            base[:, vistas] += .035 * base.std(1, keepdim=True) * ridge
+
+        if not self.pesos_pares.numel():
+            return base
+        temperatura_rivales = 1.
+        if peso > 0 and self.ridge_n_clase.any():
+            # Con menos ejemplos sosteniendo la forma de una clase, pesa más la logística.
+            n = self.ridge_n_clase.clamp_min(10)
+            cobertura = self.ridge_n_formas / n
+            frecuencia = n.log()
+            sesgo = self.weight.shape[1] / (2 * n)
+            base += .18 * (cobertura.mean() - cobertura) * (logistica - rda)
+            base -= .20 * (frecuencia - frecuencia.mean())
+            base += .36 * (sesgo - sesgo.mean())
+            temperatura_rivales = .75
+        return aplicar_pares(x, base, self.pesos_pares, temperatura_rivales)

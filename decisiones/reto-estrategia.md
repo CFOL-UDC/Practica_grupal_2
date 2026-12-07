@@ -106,7 +106,7 @@ caso sin ataques son los datos de los propios atacantes.
 
 # Versión 2: RDA (análisis discriminante regularizado)
 
-**Estado:** confirmada con el simulador. Es la configuración actual de `configs/reto.yaml`.
+**Estado:** confirmada con el simulador. Es la configuración anterior de `configs/reto.yaml`.
 
 ## Contexto
 
@@ -248,7 +248,7 @@ Ningún cliente honrado marcado en ninguna prueba. ~20 s por semilla en el conte
 # Versión 5: RDA + regresión logística entrenada con un paso de DANE
 
 **Estado:** confirmada con el simulador (12 semillas sin atacantes y los ataques de
-`scripts/reto_ataques.py`). Es la configuración actual de `configs/reto.yaml`.
+`scripts/reto_ataques.py`). Es la configuración anterior de `configs/reto.yaml`.
 
 ## Diagnóstico
 
@@ -330,3 +330,74 @@ de pruebas (2 CPU), frente a ~16 s de la v4.
   Newton-type Method* (DANE). ICML 2014. https://arxiv.org/abs/1312.7853
 - Menon et al. *Long-tail learning via logit adjustment*. ICLR 2021 (quitar la frecuencia de las
   clases). https://arxiv.org/abs/2007.07314
+
+---
+
+# Versión 6: RDA y logística con un kernel sobre grupos locales
+
+El RDA y la logística usan medias, dispersiones y gradientes. El kernel añade información
+sobre cómo se distribuyen los ejemplos dentro de cada clase, sin enviar los embeddings
+individuales. En cada cliente agrupamos ejemplos de la misma clase por afinidad. Cada centro
+parte de una media de dos o tres ejemplos y se ajusta junto con los demás centros de esa clase.
+Los centros se mandan en 4 u 8 bits, según el espacio que quede en la ronda.
+
+En el servidor se reutiliza el filtro de clientes y la corrección de etiquetas. Con los centros
+aceptados se ajusta un ridge con kernel RBF. Sus puntuaciones se ajustan por frecuencia de
+clase y se calibran con predicciones que excluyen la contribución directa de cada centro.
+Al final se combinan con el RDA y la logística. Los clasificadores de grupos de clases cercanas
+sirven para resolver empates entre los cuatro candidatos que más puntúan.
+
+| Validación local | Semillas | Accuracy |
+|---|---|---:|
+| v5, 20 % de atacantes, mezcla | 20–24 | 83,18 % |
+| v6, 20 % de atacantes, mezcla | 20–24 | **85,08 %** |
+| v6, 20 % de atacantes, mezcla | 20–24, 26, 28 | **85,01 %** |
+| v6, sin atacantes | 20–24 | **85,31 %** |
+| v6, 20 % de atacantes, ruido también sobre enteros | 20–22 | 84,74 % |
+
+Con ataques mixtos, la mayor subida fue de 162 804 bytes y las cinco simulaciones tardaron
+24–47 s por semilla. El resultado en el test oculto queda pendiente de la evaluación remota.
+
+```bash
+python reto.py --seeds 20 21 22 23 24
+python scripts/reto_ataques.py --ataque mezcla --seeds 20 21 22 23 24
+python reto.py --pack
+```
+
+- Fanì et al. *Accelerating Heterogeneous Federated Learning with Closed-form Classifiers*.
+  ICML 2024. https://proceedings.mlr.press/v235/fani-24a.html
+- Zhao y Bilen. *Dataset Condensation with Distribution Matching*. WACV 2023.
+  https://arxiv.org/abs/2110.04181
+
+**Uso de asistentes.** Se usó Codex para comparar estrategias, implementar la v6 y ejecutar
+las pruebas locales. Este uso debe figurar también en la memoria, como pide el enunciado.
+
+---
+
+# Ridge federado con estadísticos agregados
+
+Tras la observación del profesor, retiramos los centros de grupos pequeños. Cada cliente
+aplica el mismo mapa de características, que combina el embedding reescalado con 96
+características aleatorias de Fourier para aproximar un kernel RBF. Las frecuencias y
+fases se fijan con una semilla y son las mismas para todos.
+
+El cliente resume los ejemplos de clases con al menos cinco muestras mediante una
+covarianza centrada y una media por clase. La covarianza se cuantiza y la diagonal
+viaja aparte. Esos momentos permiten calcular el producto de las características por
+su transpuesta y la suma de características por clase que necesita el ridge. El
+cliente los manda una sola vez cuando queda sitio tras los envíos del RDA.
+
+El servidor reutiliza el filtro de la v5 y agrega una sola contribución válida por
+cliente. Si una clase de un envío falla el filtro, se omite el resumen ridge de
+ese cliente para usar la misma selección de clases en ambos productos. Con los
+momentos acumulados resuelve la regresión con intercepto y regularización. Sus
+puntuaciones complementan las del RDA por pares.
+
+Con ataques mixtos y 20 % de clientes maliciosos, en las semillas 20–24, obtuvimos
+83,56 % con ridge, 83,66 % con el RDA por pares y 83,18 % con la v5. El máximo
+medido en esa prueba fue de 162 792 bytes por cliente y ronda. La variante con ridge
+queda activa mediante `model.name=rda_ridge`. Para comparar con el RDA por pares
+se puede usar `--set model.name=rda_pares`. Las cifras proceden de la validación local.
+
+Se usó Codex para implementar la propuesta, verificar el cálculo frente al ajuste
+directo y comparar las variantes del envío de estadísticos.

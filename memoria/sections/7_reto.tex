@@ -1,0 +1,299 @@
+\section{Reto de aprendizaje federado}
+
+Esta sección cuenta, en orden, cómo llegamos a la solución final: qué probamos en cada momento, por
+qué, qué funcionó y qué no. La Figura~\ref{fig:reto_versiones} y la Tabla~\ref{tab:reto} resumen el
+recorrido.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{reto_versiones.png}
+    \caption{\textit{Accuracy} de cada versión en local (simulador \texttt{reto.py} con un 20\,\% de
+    atacantes y ataques mezclados) y en la clasificación. La línea discontinua indica que la versión
+    final se evaluó en local con otras semillas (20--24). La v6 se retiró por incumplir la regla 1.}
+    \label{fig:reto_versiones}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Versiones del reto. Local: 20\,\% de atacantes y ataques mezclados (entre 3 y 5 semillas
+    hasta la v5; semillas 20--24 a partir de la v6, con las que la v5 da un 83,18\,\%).}
+    \label{tab:reto}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{llcc}
+        \hline
+        Versión & Idea principal & Local & Clasificación \\
+        \hline
+        FedAvg & código de la Práctica 2.1, sin cambios & 45,4 & 38,87 \\
+        v1 & LDA con estadísticos y filtro de atacantes & 76,8 & 77,31 \\
+        v2 & RDA en 99 direcciones comunes & 80,4 & 80,31 \\
+        v3 & RDA en 160 direcciones comunes & 81,0 & 82,15 \\
+        v4 & RDA de bajo rango (direcciones propias de cada clase) & 82,1 & 82,07 \\
+        v5 & RDA + regresión logística (DANE) & 82,9 & 83,02 \\
+        v6 & + \textit{kernel} sobre centros de 2--3 ejemplos (retirada) & 85,08 & 84,96$^{*}$ \\
+        Final & v5 + ridge con Fourier + RDA por pares & 83,43 & \textit{[pendiente]} \\
+        \hline
+        \multicolumn{4}{l}{\footnotesize $^{*}$ No válida: incumple la regla 1 (Sección~\ref{sec:v6}).}
+    \end{tabular}
+\end{table}
+
+\subsection{Punto de partida: por qué FedAvg no servía}
+Nuestro primer envío fue el FedAvg de la Práctica 2.1 sin cambios, y obtuvo un 38,87\,\%. Antes de
+probar mejoras, analizamos el escenario (Tabla~\ref{tab:reto_escenario}) para entender por qué fallaba.
+
+\begin{table}[H]
+    \centering
+    \caption{Escenario del reto.}
+    \label{tab:reto_escenario}
+    \begin{tabular}{ll}
+        \hline
+        Datos & \textit{embeddings} de 384 dimensiones de una red preentrenada; 100 clases \\
+        Clientes & 100, Dirichlet $\alpha=0{,}05$ ($\sim$22 clases por cliente, muy desequilibradas) \\
+        Rondas & 20, con 10 clientes elegidos al azar en cada una \\
+        Abandonos & $\sim$1 de cada 5 elegidos no responde \\
+        Presupuesto & 160\,KiB (163\,840\,B) de subida por cliente y ronda \\
+        Atacantes & hasta un 20\,\% (etiquetas manipuladas; envíos invertidos, escalados o con ruido) \\
+        \hline
+    \end{tabular}
+\end{table}
+
+Vimos que, con 20 rondas, solo se llega a ver a unos 80 de los 100 clientes (entre 77 y 86 según la
+semilla), y casi siempre una o dos veces. Un entrenamiento iterativo con SGD no tiene rondas para
+converger, y los modelos de clientes con clases tan distintas se cancelan al promediarlos. Además, los
+atacantes lo empeoran mucho: en local, FedAvg pasaba del 70,0\,\% sin atacantes al 45,4\,\% con ataques
+mezclados.
+
+Lo primero que pensamos fue proteger FedAvg con una agregación robusta. Lo descartamos porque es justo 
+la referencia en la clasificación (67,46\,\%) y, como muestran Karimireddy et al.~\cite{bucketing}, 
+estas reglas fallan con datos heterogéneos incluso sin atacantes: el problema no eran solo los atacantes, sino entrenar con SGD.
+
+Dos observaciones nos dieron la idea para cambiar de enfoque: los datos ya son características
+preentrenadas, y las reglas permiten subir estadísticos agregados de cada cliente. Si un clasificador
+se puede calcular en forma cerrada a partir de estadísticos, sumar los de todos los clientes da lo
+mismo que calcularlo con los datos juntos, sea cual sea el reparto y el orden de llegada. Es la idea de
+Fed3R~\cite{fed3r}.  
+
+\subsection{v1: un LDA a partir de estadísticos}
+Elegimos el LDA porque solo necesita recuentos, medias por clase y una covarianza común. Probamos
+también una regresión ridge, que usa los mismos estadísticos, pero daba menos \textit{accuracy} en
+centralizado (76,7\,\% frente a 77,3\,\%). Cada cliente sube sus recuentos, la media de cada clase con
+al menos 5 ejemplos y su dispersión intraclase ($384\times384$). Para que quepa, solo enviamos la triangular superior
+ en int8 con una escala por fila; el peor caso ocupa 154\,196\,B.
+
+Quedaba el problema de los atacantes. En lugar de una agregación robusta, aprovechamos la estructura de
+lo que se sube:
+\begin{itemize}
+    \item \textbf{Ataques numéricos.} Cada envío incluye un tensor \texttt{control} que el cliente
+    siempre pone a 1. Si un ataque escala el envío por $k$ (o lo invierte, $k=-1$), el control llega
+    valiendo $k$ y basta dividir por $k$ para recuperarlo exacto. Si el ataque añade ruido, falla alguna
+    comprobación que un envío honesto siempre cumple: recuentos enteros que suman el número de ejemplos,
+    una diagonal en float32 igual a la del int8 o una dispersión semidefinida positiva. Ese cliente se
+    descarta para siempre.
+    \item \textbf{Etiquetas manipuladas.} Con la distancia de Mahalanobis, la media de cada clase de un
+    cliente debe quedar más cerca de la media de esa clase en el resto de clientes que de cualquier
+    otra, y a la distancia esperable por azar ($z<3$). Si falla en más de la mitad de sus ejemplos se
+    descarta el cliente; si solo falla alguna clase, solo esa clase.
+\end{itemize}
+Con esto, la v1 llegó al 77,31\,\% en la clasificación, casi el doble que FedAvg. En local, la
+\textit{accuracy} apenas cambiaba con ningún ataque (Tabla~\ref{tab:reto_ataques}) y nunca se marcó a
+un cliente honrado.
+
+En esta fase también probamos dos ideas que no funcionaron. Afinar el LDA con unas rondas de SGD
+federado (como Fed3R+FT) no mejoraba más de 0,2 puntos, porque cada cliente se ve una o dos veces. Y
+normalizar los \textit{embeddings} (centrar y L2) solo aportaba 0,3 puntos en centralizado a cambio de
+complicar el modelo, así que no compensaba.
+
+\begin{table}[H]
+    \centering
+    \caption{\textit{Accuracy} (\%) en local frente a distintos ataques (3--5 semillas).}
+    \label{tab:reto_ataques}
+    \begin{tabular}{lccc}
+        \hline
+        Escenario & FedAvg & v1 (LDA) & v5 \\
+        \hline
+        Sin atacantes & 70,0 & 77,2 & 83,2 \\
+        20\,\% atacantes, ataques mezclados & 45,4 & 76,8 & 82,9 \\
+        20\,\% invertir / escalar $\times10$ & 58,1 / 39,6 & 77,2 / 77,2 & 83,3 / 83,3 \\
+        20\,\% etiquetas permutadas & 63,5 & 76,9 & 83,1 \\
+        30\,\% atacantes & -- & 76,8 & 82,7 \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\subsection{v2: cada clase con su propia forma (RDA)}
+Para saber qué mejorar, comparamos en centralizado el LDA (77,3\,\%) con una regresión logística
+($\sim$82\,\%). La diferencia venía de una hipótesis del LDA: que todas las clases tienen la misma
+forma, es decir, la misma covarianza. La alternativa extrema, el QDA, usa una covarianza propia por
+clase, pero la probamos y daba entre un 60 y un 76\,\%, peor que el LDA: muchas clases no tienen
+ejemplos suficientes para estimar los $\sim$74\,000 parámetros de una covarianza y se sobreajusta.
+Además, a $\sim$75\,KB por clase, no cabía en el presupuesto.
+
+El término medio es el RDA~\cite{rda}, que mezcla ambas:
+$\Sigma_c=(1-\alpha)\,\Sigma+\alpha\,\Sigma_c^{\text{propia}}$. La forma común, estimada con todos los
+datos, aporta estabilidad, y la propia, personalización. En centralizado llegaba al 82,8\,\%.
+
+El problema era el tamaño, así que decidimos enviar la forma propia solo en unas pocas direcciones.
+Elegimos las 99 en las que más se separan las 100 medias de clase (las discriminantes del LDA): cuando
+hay 30 clientes fiables, el servidor blanquea las medias con la covarianza común, calcula su SVD y
+envía esas direcciones en el modelo global. A partir de ahí, cada cliente sube la covarianza de cada
+clase con al menos 10 ejemplos proyectada en ellas ($99\times99$, $\sim$5,3\,KB).
+
+Ajustamos dos parámetros. Fijar las direcciones con pocos clientes dejaba que más clientes enviasen
+formas, pero las direcciones salían peores: con 5 clientes, 78,4\,\%; con 10, 79,1\,\%; con 30,
+80,6\,\%; con 50, 80,5\,\%. Para la mezcla, $\alpha=0{,}3$ fue el mejor valor (80,6\,\% frente a 80,4
+con 0,2 y 80,1 con 0,5). También probamos enviar solo la diagonal de cada forma, que no mejoraba al LDA
+(77,3\,\%). La v2 obtuvo un 80,31\,\% en la clasificación.
+
+\subsection{v3: más direcciones}
+Nos preguntamos si 99 direcciones eran suficientes, ya que la forma de cada clase solo se veía donde se
+separan las medias. En centralizado comprobamos que añadir direcciones al azar perpendiculares a esas
+mejoraba casi tanto como elegirlas mirando las formas (99 direcciones: 81,5\,\%; las 384: 82,3\,\%). Cada
+forma ocupa más, así que cada cliente envía menos por ronda, pero el balance salió a favor: con 99
+direcciones, 80,7\,\%; con 128, 80,9\,\%; con 160, 81,1\,\%; con 256, 80,3\,\%. Nos quedamos con 160
+y reajustamos $\alpha$ a 0,25.
+
+Probamos además una mezcla adaptativa según el número de ejemplos de cada clase, sin mejora: el 85\,\%
+de los ejemplos ya llegaba con su forma. La v3 subió al 82,15\,\% en la clasificación.
+
+\subsection{v4: las direcciones propias de cada clase}
+Para saber qué limitaba ahora, repetimos la v3 sin límite de subida y sin int8, y salía lo mismo: el
+problema no era el presupuesto. Con la forma completa de cada clase, el federado llegaba al 82,4\,\%,
+así que lo que limitaba era mirar todas las clases en las mismas direcciones comunes. En centralizado
+vimos que bastaba con las $r$ direcciones en las que cada clase más se aparta de la forma común ($r=16$:
+82,3\,\%; forma completa: 82,7\,\%).
+
+Por eso, en la v4 el servidor fija el blanqueo $\Sigma^{-1/2}$, que convierte la forma común en una
+esfera, y cada cliente envía, para cada clase, sus 16 vectores propios de mayor desviación y sus valores
+propios ($\sim$6,3\,KB por clase, menos de la mitad que en la v3). El servidor reconstruye cada forma, la
+mezcla con la común ($\alpha=0{,}1$) y se queda con sus 128 direcciones principales.
+
+En local mejoró un punto (81,0\,$\rightarrow$\,82,1\,\%), pero en la clasificación quedó prácticamente
+igual que la v3 (82,07 frente a 82,15). La diferencia es del orden del ruido entre semillas. Llegados
+aquí, el RDA estaba al nivel de la logística centralizada, así que había que buscar la mejora por otro
+lado.
+
+\subsection{v5: un segundo modelo, la regresión logística}
+En centralizado vimos que el RDA (83,2\,\%) y una regresión logística (82,7\,\%), promediados, llegaban
+al 84,5\,\%. Como uno es generativo y el otro discriminativo, se equivocan en ejemplos distintos. El reto
+era entrenar ese segundo modelo en federado, y lo intentamos de varias formas antes de dar con una que
+funcionase (Tabla~\ref{tab:reto_v5_descartes}).
+
+\begin{table}[H]
+    \centering
+    \caption{Intentos para obtener un segundo modelo en federado.}
+    \label{tab:reto_v5_descartes}
+    \begin{tabular}{ll}
+        \hline
+        Intento & Resultado \\
+        \hline
+        MLP con FedAvg (con o sin ajuste de \textit{logits} o momento) & 72--76\,\% sola; no mejora la mezcla \\
+        MLP entrenada en el servidor con datos sintéticos & 80\,\% sola; no mejora la mezcla \\
+        Logística con FedAvg desde una inicialización sintética & la mezcla no pasa de +0,3 \\
+        Mezclas de gaussianas por clase, t de Student & no mejoran el RDA \\
+        \hline
+    \end{tabular}
+\end{table}
+
+La clave fue darnos cuenta de que el gradiente de la pérdida logística en los datos de un cliente es una
+suma sobre todos sus ejemplos: un estadístico agregado, igual que las medias, que cabe en 39\,KB en int8.
+Con eso diseñamos el procedimiento:
+\begin{enumerate}
+    \item Desde la ronda 2 y cada 3 rondas, el servidor genera 100 ejemplos sintéticos por clase a
+    partir de las gaussianas del RDA y entrena con ellos una logística $W_t$, que envía en el modelo
+    global.
+    \item Cada cliente sube el gradiente de la entropía cruzada en sus datos reales en $W_t$
+    ($100\times385$ en int8).
+    \item En la última ronda, el servidor da un paso de DANE~\cite{dane}:
+    \[
+    \min_W\; L_{\text{sint}}(W)+\tfrac{1}{N}\big\langle \textstyle\sum_k (g_k^{\text{real}}-g_k^{\text{sint}}),W\big\rangle
+    +\tfrac{\mu}{2}\lVert W-W_t\rVert^2.
+    \]
+    Los datos sintéticos aportan la curvatura, y la diferencia entre gradientes corrige lo que los datos
+    reales tienen de no gaussiano. El término proximal evita alejarse de $W_t$, donde la corrección es
+    válida. Probamos a dar más pasos, pero divergía.
+    \item El modelo final mezcla ambos:
+    $0{,}6\cdot\log\mathrm{softmax}(\mathrm{RDA}/1{,}5)+0{,}4\cdot\log\mathrm{softmax}(\mathrm{logística})$.
+    La temperatura suaviza el RDA, demasiado confiado.
+\end{enumerate}
+
+Al probarlo aparecieron varios problemas que tuvimos que resolver:
+\begin{itemize}
+    \item \textbf{Presupuesto.} Con el gradiente no cabía todo. Como la covarianza común ya está bien
+    estimada con 40 clientes, a partir de ahí dejamos de pedir la dispersión. Además, lo opcional solo
+    se añade si cabe: con etiquetas aleatorias, un cliente tenía las 100 clases y se pasaba del límite.
+    \item \textbf{Desbordamiento.} En float16, las sumas por clase se desbordaban si un ataque las
+    multiplicaba por 100, así que pasamos a enviar medias.
+    \item \textbf{Frecuencia de las clases.} El RDA predecía las clases con pocos ejemplos un 5\,\%
+    menos de lo que aparecían; lo corregimos sumando $d/(2n_c)$ a su sesgo. A la logística, que aprende
+    la frecuencia de cada clase entre lo visto, se la quitamos, ya que el test está equilibrado.
+    \item \textbf{Etiquetas permutadas.} Los clientes con etiquetas permutadas se descartaban, y con
+    ellos sus datos. Si sus medias encajan con una permutación que explique al menos el 80\,\% de sus
+    ejemplos, ahora se reetiquetan y vuelven a contar.
+\end{itemize}
+La v5 mejoró en las 12 semillas probadas sin atacantes (82,4\,$\rightarrow$\,83,2\,\%) y obtuvo un
+83,02\,\% en la clasificación.
+
+\subsection{v6: fronteras no lineales con centros locales (retirada)}\label{sec:v6}
+El RDA y la logística solo trazan fronteras sencillas: una gaussiana por clase o un hiperplano. Para
+captar clases con formas más complejas, probamos un ridge con \textit{kernel} RBF. Necesitaba puntos de
+referencia, así que cada cliente emparejaba ejemplos parecidos de una misma clase y subía la media de
+cada pareja o trío. Llegó al 85,08\,\% en local y al 84,96\,\% en la clasificación.
+
+Sin embargo, al consultarlo con el profesor, concluimos que incumplía la regla 1: una media de 2--3
+ejemplos casi idénticos equivale prácticamente a un ejemplo individual. Lo comprobamos midiendo
+distancias: cada centro quedaba a la mitad de distancia de un ejemplo concreto que la que hay entre dos
+ejemplos vecinos. Por eso la retiramos, aunque nos mostró que las fronteras no lineales podían mejorar
+el resultado.
+
+\subsection{Versión final: fronteras no lineales con estadísticos agregados}
+Quisimos conservar la idea de la v6 sin subir nada parecido a un ejemplo. La solución fueron las
+características aleatorias de Fourier~\cite{rff}: cada \textit{embedding} se amplía con 96 valores
+$\cos(\hat{x}^\top w+b)$, con $w$ y $b$ aleatorios pero fijados por una semilla común. Un modelo lineal
+sobre ellas aproxima un \textit{kernel} RBF sin necesitar puntos de referencia. Cada cliente sube una
+sola vez la covarianza de las 480 características (calculada con sus clases de al menos 5 ejemplos) y
+la media de cada clase, el mismo tipo de estadístico que en la v1. Con eso, el servidor reconstruye
+exactamente $\Phi^\top\Phi$ y $\Phi^\top Y$ y resuelve un ridge en forma cerrada. Solo se usan los
+envíos de los clientes que pasan el filtro de la v5.
+
+Añadimos también un RDA por pares. Muchos errores eran confusiones entre dos clases parecidas, así que,
+con las medias y formas que el servidor ya tiene y sin ningún envío nuevo, calculamos un discriminante
+para cada par de clases, que reordena las 5 clases más probables.
+
+Con las mismas semillas que la v6, esta versión pasaba del 83,18\,\% de la v5 al 83,54\,\% en local
+(83,66\,\% con solo el RDA por pares, una diferencia dentro del ruido).
+
+\subsection{Revisión de lo que sube cada cliente}
+La observación del profesor sobre la v6 nos llevó a revisar con el mismo criterio todo lo que suben los
+clientes: ¿puede algo quedar casi encima de un ejemplo concreto? Como referencia tomamos las medias de
+clase, que las reglas permiten: en nuestros datos, la media de una clase de 5 o más ejemplos apenas
+llega a un coseno de 0,90 con el más parecido de sus ejemplos. Medimos ese mismo coseno para cada estadístico:
+\begin{itemize}
+    \item \textbf{Ridge.} Con las sumas exactas, el ridge coincide con el ajuste directo sobre todos
+    los datos (diferencia relativa de los pesos de $10^{-6}$), y con la cuantización a 4 bits la
+    \textit{accuracy} no cambia. La covarianza de cada cliente agrega al menos 77 ejemplos y ningún
+    vector propio supera 0,88 con un ejemplo, y las medias son de clases con al menos 5 ejemplos.
+    \item \textbf{Gradiente de la v5.} Aquí sí encontramos un problema. El gradiente es una suma
+    sobre todos los ejemplos, pero sus pesos ($p_{ic}-y_{ic}$) se concentran en los ejemplos que el
+    modelo confunde. Para una clase con un solo ejemplo, su fila del gradiente era prácticamente ese
+    ejemplo (coseno $>0{,}99$ en el 10\,\% de los casos), e incluso sin esas clases cerca del 10\,\% de
+    las filas superaba 0,95. Lo corregimos en dos pasos: el gradiente solo usa las clases con al menos 5 ejemplos, y si
+    alguna fila supera 0,90 con un ejemplo, el cliente quita ese ejemplo de la suma y repite. El
+    cliente indica cuántos ejemplos ha usado de cada clase (un recuento) y el servidor calcula el
+    gradiente sintético con esas mismas cuentas.
+    \item \textbf{Formas de bajo rango.} En clases de 10 a 19 ejemplos, alguna dirección enviada podía
+    quedar alineada con un ejemplo concreto (coseno de hasta 0,98). Ahora, si alguna dirección supera
+    0,90, esa forma no se envía. Subir el mínimo a 20 ejemplos también lo resolvía, pero costaba
+    0,27 puntos.
+\end{itemize}
+Con estas protecciones, ningún vector que sube un cliente supera un coseno de 0,90 con un ejemplo, igual
+que una media de clase. La versión final obtiene un 83,43\,\% en local, solo 0,1 puntos menos. La subida
+máxima sigue por debajo del límite y cada semilla tarda entre 30 y 38\,s.
+
+\subsection{Conclusiones}
+El salto principal vino de cambiar el enfoque: con pocas rondas, datos muy no-IID y atacantes, calcular
+el clasificador en forma cerrada a partir de estadísticos agregados (77\,\%) supera con creces a FedAvg
+(39\,\%). Después, cada mejora relajó una hipótesis del modelo anterior: formas propias por clase (RDA,
+unos +5 puntos), un segundo modelo discriminativo (+0,8) y fronteras no lineales (+0,25). Los intentos
+fallidos también enseñaron algo: con tan pocas rondas, cualquier entrenamiento iterativo en los clientes
+se queda corto, y la v6 mostró que la regla 1 fija el límite de lo que se puede aprovechar de cada
+cliente. Ese límite no depende solo de que algo sea una suma: también importa cuánto pesa cada ejemplo en
+ella, y por eso lo comprobamos para todo lo que se sube.

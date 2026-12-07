@@ -19,6 +19,8 @@ import torch.nn.functional as F
 from fl.aggregators.rda_bajo_rango import RDABajoRango
 from fl.clients import ClientUpdate
 from fl.models import StateDict
+from fl.reto_pares import ajustar_pares
+from fl.reto_ridge import leer_ridge, resolver_ridge
 
 
 class RDALogistica(RDABajoRango):
@@ -45,10 +47,12 @@ class RDALogistica(RDABajoRango):
         self.sin_prior = sin_prior  # la logistica aprende la frecuencia de cada clase en lo visto; el test esta equilibrado
         self.pocos = pocos  # el RDA infravalora las clases con pocos ejemplos: + pocos * d / (2 n) a su sesgo
 
+        self.rafagas = []
         self.pesos = None  # la logistica actual (clases x (dim + 1)), la ultima columna es el sesgo
         self.centro = None  # estandarizacion de las entradas de la logistica (se fija una vez)
         self.escala = None
         self.puntos = []  # las logisticas que se han mandado (los gradientes se calculan en una de ellas)
+        self.ridge_recibidos = {}
         self.gradientes = {}  # cid -> [(gradiente real, indice del punto en el que se calculo, cuentas del cliente)]
         self.generador = torch.Generator().manual_seed(2026)
         self.ultimas_formas = None  # las pone RDABajoRango.corregir
@@ -96,6 +100,18 @@ class RDALogistica(RDABajoRango):
             if (g.sum(0).abs() > 0.51 * escala.sum() + 1e-6).any():
                 return False
 
+            # El gradiente solo suma parte de los ejemplos del cliente (los de clases con al menos 'minimo'
+            # ejemplos, sin los que dejarian una fila casi encima de un solo ejemplo): el cliente manda
+            # cuantos ha usado de cada clase y el sintetico se calcula con esas mismas cuentas
+            usadas = e["lr_grad.cuentas"].double() / k
+            if usadas.shape != cuentas.shape or (usadas - usadas.round()).abs().max() > 1e-3:
+                return False
+            usadas = usadas.round()
+            if (usadas < 0).any() or (usadas > cuentas).any() or (usadas[cuentas < self.minimo] != 0).any():
+                return False
+            cuentas = usadas
+            n = float(cuentas.sum())
+
             # Columna del sesgo: sum_i p_ic - n_c, entre -n_c y n - n_c
             if (sesgo < -cuentas - 1e-3).any() or (sesgo > n - cuentas + 1e-3).any():
                 return False
@@ -132,7 +148,12 @@ class RDALogistica(RDABajoRango):
 
         clases = torch.nonzero(cuentas > 0).flatten()
         d = medias.shape[1]
-        ruido = torch.randn(len(clases), por_clase, d, generator=self.generador, dtype=torch.float64)
+        if "ridge_pesos" in self.global_state and por_clase >= 2:
+            mitad = (por_clase + 1) // 2
+            mitad_ruido = torch.randn(len(clases), mitad, d, generator=self.generador, dtype=torch.float64)
+            ruido = torch.cat((mitad_ruido, -mitad_ruido), dim=1)[:, :por_clase]
+        else:
+            ruido = torch.randn(len(clases), por_clase, d, generator=self.generador, dtype=torch.float64)
         x = medias[clases].unsqueeze(1) + ruido @ factores[clases]
         x = x.reshape(-1, d)
         y = clases.repeat_interleave(por_clase)
@@ -179,12 +200,54 @@ class RDALogistica(RDABajoRango):
 
 
     # ------------------------------------------------------------------
+    def hay_rafaga(self, updates: list[ClientUpdate]) -> bool:
+        """Detecta lotes anómalos cuando el servidor ya tiene un historial fiable."""
+        fiables = sum(cid not in self.sospechosos for cid in self.estadisticos)
+        if fiables < self.clientes_para_fijar:
+            return False
+
+        evaluables = [u for u in updates if u.cid not in self.descartados]
+        if len(evaluables) < 4:
+            return False
+
+        invalidos = 0
+        for u in evaluables:
+            e = u.state_dict
+            if (not all(torch.isfinite(v).all() for v in e.values())
+                    or self.comprobar_gradiente(u) is False
+                    or (("medias" in e or "sumas" in e) and self.comprobar(u) is None)
+                    or self.comprobar_formas(u) is None):
+                invalidos += 1
+        return 2 * invalidos >= len(evaluables)
+
     def aggregate(self, updates: list[ClientUpdate]) -> StateDict:
+        if "ridge_n_clase" in self.global_state and self.hay_rafaga(updates):
+            # Se completa la ronda con el historial. Ningún mensaje del lote
+            # cambia los estadísticos ni elimina contribuciones anteriores.
+            self.rafagas.append(self.ronda + 1)
+            updates = []
+
         # La logistica con la que han calculado los clientes de esta ronda (la del modelo global)
         punto = None
         enviada = self.global_state.get("lr_pesos")
         if self.puntos and enviada is not None and torch.equal(enviada.float(), self.puntos[-1].float()):
             punto = len(self.puntos) - 1
+
+        if "ridge_pesos" in self.global_state:
+            dim = self.global_state["ridge_pesos"].shape[0]
+            for u in updates:
+                e = u.state_dict
+                extra = {k: v for k, v in e.items() if k.startswith("ridge_")}
+                if not extra:
+                    continue
+                u.state_dict = {k: v for k, v in e.items() if k not in extra}
+                if u.cid in self.descartados or u.cid in self.ridge_recibidos:
+                    continue
+                if "control" not in e or "cuentas" not in e:
+                    continue
+                datos = leer_ridge(extra, e["control"], e["cuentas"], max(5, self.minimo), dim)
+                if datos is not None and datos[0].sum() <= u.n_samples:
+                    self.ridge_recibidos[u.cid] = datos
 
         # 1. Gradientes: si alguno esta manipulado, el cliente se descarta entero
         recibidos = {}
@@ -236,6 +299,24 @@ class RDALogistica(RDABajoRango):
                 nuevo["lr_mezcla"] = torch.tensor([self.peso, self.temperatura], dtype=nuevo["lr_mezcla"].dtype)
                 nuevo["lr_centro"] = self.centro.to(nuevo["lr_centro"].dtype)
                 nuevo["lr_escala"] = self.escala.to(nuevo["lr_escala"].dtype)
+            if "pesos_pares" in nuevo and self.ultimas_formas is not None:
+                clases, formas, comun = self.ultimas_formas
+                cuentas = sum(self.cuentas(c) for c in fiables)
+                medias = sum(self.sumas(c) for c in fiables) / cuentas.clamp_min(1).unsqueeze(1)
+                nuevo["pesos_pares"] = ajustar_pares(medias, self.blanqueo, comun, clases, formas, self.mezcla)
+                if "ridge_n_clase" in nuevo:
+                    # La calibración usa cuantos ejemplos sostienen la media y la forma de cada clase.
+                    n_formas = torch.zeros_like(cuentas)
+                    for cid in fiables:
+                        enviadas = list(self.formas.get(cid, {}))
+                        if enviadas:
+                            n_formas[enviadas] += self.cuentas(cid)[enviadas]
+                    nuevo["ridge_n_clase"] = cuentas.float()
+                    nuevo["ridge_n_formas"] = n_formas.float()
+            if "ridge_pesos" in nuevo:
+                res = self.ajustar_ridge(fiables, nuevo["ridge_pesos"].shape)
+                if res is not None:
+                    nuevo["ridge_pesos"], nuevo["ridge_sesgo"], nuevo["ridge_prior"] = res
             return nuevo
 
         # 3. La logistica que se manda en la ronda siguiente (cada 'cada' rondas se vuelve a entrenar)
@@ -303,3 +384,22 @@ class RDALogistica(RDABajoRango):
             return self.pesos
         return pesos
 
+
+    def ajustar_ridge(self, fiables, forma):
+        """Suma una vez los estadísticos de cada cliente que supera el filtro del RDA."""
+        resumenes = []
+        for cid in fiables:
+            if cid not in self.ridge_recibidos:
+                continue
+            cuentas, clases, medias, cov = self.ridge_recibidos[cid]
+            if cid in self.permutaciones:
+                permutacion = self.permutaciones[cid]
+                clases = torch.tensor([permutacion.get(int(c), -1) for c in clases])
+            if (clases < 0).any() or not self.validas[cid][clases].all():
+                continue
+            # Una media y una covarianza resumen la misma selección de clases.
+            # Si alguna se rechazó, dejamos fuera ese envío completo del ridge.
+            if not torch.equal(self.cuentas(cid)[clases], cuentas.double()):
+                continue
+            resumenes.append((cuentas, clases, medias, cov))
+        return resolver_ridge(resumenes, forma[1], forma[0])

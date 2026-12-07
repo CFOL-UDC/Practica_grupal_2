@@ -93,7 +93,9 @@ class estadisticosCodeDecode(Codec):
             comprimido["lr_grad"] = torch.clamp(torch.round(g / escala.unsqueeze(1)), min=-127, max=127).to(torch.int8)
             comprimido["lr_grad.escala"] = escala.float()
             comprimido["lr_grad.sesgo"] = g[:, -1].float()
+            comprimido["lr_grad.cuentas"] = state["lr_grad.cuentas"].float()
 
+        comprimido.update({k: v for k, v in state.items() if k.startswith("ridge_")})
         return comprimido
 
 
@@ -134,8 +136,10 @@ class estadisticosCodeDecode(Codec):
                 estadisticos["lr_grad"] = comprimido["lr_grad"].float() * escala.unsqueeze(1)
                 estadisticos["lr_grad.escala"] = escala
                 estadisticos["lr_grad.sesgo"] = comprimido["lr_grad.sesgo"].float()
+                estadisticos["lr_grad.cuentas"] = comprimido["lr_grad.cuentas"].float()
 
         except (KeyError, RuntimeError, IndexError, ValueError):
             estadisticos = {"control": torch.tensor([float("nan")])}
 
+        estadisticos.update({k: v for k, v in comprimido.items() if k.startswith("ridge_")})
         return estadisticos

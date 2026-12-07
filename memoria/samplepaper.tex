@@ -3,6 +3,7 @@
 % Version 2.25 of 2026/09/03
 %
 \documentclass[runningheads]{llncs}
+\usepackage[a4paper,margin=2.5cm]{geometry}  % márgenes más estrechos que los de LLNCS
 %
 \usepackage[T1]{fontenc}
 % T1 fonts will be used to generate the final print and online PDFs,
@@ -42,7 +43,8 @@ servidor para realizar la agregación mediante algoritmos como FedAVG y SCAFFOLD
 registró el coste de las comunicaciones implicadas dentro de este proceso. El objetivo principal 
 junto con estas implementaciones es realizar diferentes experimentos que permitan evaluar el 
 impacto de la heterogeneidad de los datos en un sistema federado mediante el registro de resultados 
-y gráficas, así como la variación de los hiperparámetros tanto del lado del cliente como el del servidor.
+y gráficas, así como la variación de los hiperparámetros tanto del lado del cliente como el del servidor. Además, se estudia el aprendizaje continuo con River
+sobre un flujo con cambios conceptuales y se describe nuestra solución al reto de aprendizaje federado.
 
 \keywords{Particionado, Modelos locales, Agregación de resultados}
 \end{abstract}
@@ -59,8 +61,12 @@ y gráficas, así como la variación de los hiperparámetros tanto del lado del 
 
 \input{sections/5_experimentos.tex}
 
+\input{sections/6_continuo.tex}
+
+\input{sections/7_reto.tex}
+
 \renewcommand{\refname}{Referencias}
-\begin{thebibliography}{4}
+\begin{thebibliography}{10}
 \bibitem{mcmahan} McMahan, B., Moore, E., Ramage, D., Hampson, S., Agüera y Arcas, B.: Communication-Efficient
 Learning of Deep Networks from Decentralized Data. En: Proceedings of the 20th International Conference on
 Artificial Intelligence and Statistics (AISTATS), PMLR 54, pp. 1273--1282 (2017)
@@ -74,6 +80,23 @@ Vision (ECCV), pp. 3--19 (2018)
 
 \bibitem{divergencia} Anónimo: On Federated Learning of Deep Networks from Non-IID Data: Parameter Divergence and
 the Effects of Hyperparametric Methods. Envío a ICLR 2020, OpenReview (2019)
+
+\bibitem{fed3r} Fanì, E., Camoriano, R., Caputo, B., Ciccone, M.: Accelerating Heterogeneous Federated Learning
+with Closed-form Classifiers. En: Proceedings of the 41st International Conference on Machine Learning (ICML),
+PMLR 235 (2024)
+
+\bibitem{rda} Friedman, J.H.: Regularized Discriminant Analysis. Journal of the American Statistical Association
+84(405), 165--175 (1989)
+
+\bibitem{dane} Shamir, O., Srebro, N., Zhang, T.: Communication-Efficient Distributed Optimization using an
+Approximate Newton-type Method. En: Proceedings of the 31st International Conference on Machine Learning (ICML),
+PMLR 32, pp. 1000--1008 (2014)
+
+\bibitem{rff} Rahimi, A., Recht, B.: Random Features for Large-Scale Kernel Machines. En: Advances in Neural
+Information Processing Systems 20 (NIPS), pp. 1177--1184 (2007)
+
+\bibitem{bucketing} Karimireddy, S.P., He, L., Jaggi, M.: Byzantine-Robust Learning on Heterogeneous Datasets
+via Bucketing. En: International Conference on Learning Representations (ICLR) (2022)
 
 \bibitem{scaffold} Karimireddy, S.P., Kale, S., Mohri, M., Reddi, S.J., Stich, S.U., Suresh, A.T.: SCAFFOLD:
 Stochastic Controlled Averaging for Federated Learning. En: Proceedings of the 37th International Conference on
