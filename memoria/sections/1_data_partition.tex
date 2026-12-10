@@ -5,10 +5,10 @@
     \item \textbf{IID}: Para obtener un reparto IID se utilizó la función de barajado (\texttt{shuffle}) del generador aleatorio que se instanciaba 
 con la librería de NumPy: \texttt{random.default\_rng(seed)}, y se aplicó sobre los índices de las muestras del
 conjunto de datos. Posteriormente, se calculó el cociente y el residuo entre el número total de muestras y el
-de clientes, de modo que los subconjuntos generados diferían como máximo en una 1 unidad.
+de clientes, de modo que los subconjuntos generados diferían como máximo en una unidad.
 \\
     \item \textbf{Dirichlet}: Tipo de reparto no-IID. Consiste en calcular las proporciones de Dirichlet de cada una de las clases disponibles para determinar
-cuántas muestras de cada clase asignar a un cliente específico de la ronda. El parámetro principal a definir es $\alpha$ que 
+cuántas muestras de cada clase asignar a cada cliente. El parámetro principal a definir es $\alpha$ que 
 a medida que decrece, los clientes se quedan con menos clases. Como en este tipo de escenario se tienen clientes
 con particiones de mayor tamaño que otros, se define como restricción que cada cliente tenga como mínimo \texttt{min\_size}
 ejemplos en su muestra, de lo contrario se debe repetir el muestreo.
@@ -19,7 +19,7 @@ las clases se cubran se deben satisfacer las siguientes condiciones:
 \\
 \begin{enumerate}
     \item $1 \leq k \leq \text{num. clases} \rightarrow$ Cada cliente recibe al menos una
-    clase, y es posible que puede llegar a cubrirlas todas.
+    clase, y puede llegar a cubrirlas todas.
     \item $ k \cdot \text{num. clientes} \geq \text{num. clases} \rightarrow$ Cubrir todas las clases.
 \end{enumerate}
 Una vez se cumplen estas condiciones, se implementa un reparto circular de las clases entre los clientes
@@ -34,7 +34,7 @@ La Figura~\ref{fig:repartos} muestra el histograma de clases por cliente de los 
 usados en los experimentos además del de $k=2$ clases (semilla 0), que se recoge en la Figura~\ref{fig:q1_shards}
 junto con el resto de semillas. Con IID todos los clientes reciben 6000 ejemplos con las 10 clases equilibradas.
 Con $\alpha=1$ los tamaños ya varían (de unos 3500 a 8400 ejemplos) y cada cliente tiene alguna clase dominante,
-pero ve casi todas. Con $\alpha=0.1$ cada cliente concentra casi todos sus datos en entre dos y cuatro clases y
+pero ve casi todas. Con $\alpha=0{,}1$ cada cliente concentra casi todos sus datos en entre dos y cuatro clases y
 los tamaños van de 1150 a más de 13000 ejemplos.
 
 \begin{figure}[H]
@@ -52,8 +52,8 @@ los tamaños van de 1150 a más de 13000 ejemplos.
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/dir01_s0.png}\\
-        \small Dirichlet $\alpha=0.1$
+        \small Dirichlet $\alpha=0{,}1$
     \end{minipage}
-    \caption{Número de ejemplos de cada clase por cliente en los repartos IID, Dirichlet $\alpha=1$ y Dirichlet $\alpha=0.1$ (semilla 0).}
+    \caption{Número de ejemplos de cada clase por cliente en los repartos IID, Dirichlet $\alpha=1$ y Dirichlet $\alpha=0{,}1$ (semilla 0).}
     \label{fig:repartos}
 \end{figure}

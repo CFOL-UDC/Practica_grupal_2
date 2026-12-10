@@ -3,20 +3,20 @@
 \subsection{Heterogeneidad}
 Los escenarios a evaluar son:
 \begin{itemize}
-    \item IID:
-    \item Dirichlet $\rightarrow \alpha \in \{0.1; 1\}$
-    \item Dirichlet Shards $\rightarrow \alpha = 0.1;\quad k=2$
+    \item IID.
+    \item Dirichlet $\rightarrow \alpha \in \{0{,}1;\ 1\}$
+    \item Dirichlet Shards $\rightarrow \alpha = 0{,}1;\quad k=2$
     \item Referencias: 
         \begin{itemize} 
             \item Techo: Centralizado
-            \item Suelo: Solo local. Dirichlet con $\alpha=0.1$
+            \item Suelo: Solo local. Dirichlet con $\alpha=0{,}1$
         \end{itemize}
 \end{itemize}
 
-El resto de la configuración es la de por defecto: MLP, $C=0.5$, $E=1$, 30 rondas y SGD con tasa de aprendizaje 
-$0.01$ y mini-lotes de 32 ejemplos.
+El resto de la configuración es la de por defecto: MLP, $C=0{,}5$, $E=1$, 30 rondas y SGD con tasa de aprendizaje 
+$0{,}01$ y mini-lotes de 32 ejemplos.
 
-Los repartos IID, $\alpha=0.1$ y $k=2$ se ejecutaron con 5 semillas (0--4), ya que se reutilizan en experimentos 
+Los repartos IID, $\alpha=0{,}1$ y $k=2$ se ejecutaron con 5 semillas (0--4), ya que se reutilizan en experimentos 
 posteriores, y el resto con 3 (0--2).
 \\
 
@@ -46,12 +46,12 @@ Para cada ejecución se calcularon tres métricas, de las que se da la media y l
         \hline
         Configuración & Semillas & Accuracy final & Oscilación & Salto medio \\
         \hline
-        Centralizado & 3 & $0.888 \pm 0.001$ & $0.003 \pm 0.000$ & $0.003 \pm 0.000$ \\
-        IID & 5 & $0.852 \pm 0.001$ & $0.003 \pm 0.001$ & $0.002 \pm 0.001$ \\
-        Dirichlet $\alpha=1$ & 3 & $0.838 \pm 0.002$ & $0.006 \pm 0.003$ & $0.006 \pm 0.003$ \\
-        Dirichlet $\alpha=0.1$ & 5 & $0.722 \pm 0.043$ & $0.034 \pm 0.010$ & $0.040 \pm 0.012$ \\
-        Shards $k=2$ & 5 & $0.515 \pm 0.086$ & $0.061 \pm 0.030$ & $0.058 \pm 0.027$ \\
-        Solo local & 3 & $0.392 \pm 0.018$ & $0.005 \pm 0.001$ & $0.003 \pm 0.001$ \\
+        Centralizado & 3 & $0{,}888 \pm 0{,}001$ & $0{,}003 \pm 0{,}000$ & $0{,}003 \pm 0{,}000$ \\
+        IID & 5 & $0{,}852 \pm 0{,}001$ & $0{,}003 \pm 0{,}001$ & $0{,}002 \pm 0{,}001$ \\
+        Dirichlet $\alpha=1$ & 3 & $0{,}838 \pm 0{,}002$ & $0{,}006 \pm 0{,}003$ & $0{,}006 \pm 0{,}003$ \\
+        Dirichlet $\alpha=0{,}1$ & 5 & $0{,}722 \pm 0{,}043$ & $0{,}034 \pm 0{,}010$ & $0{,}040 \pm 0{,}012$ \\
+        Shards $k=2$ & 5 & $0{,}515 \pm 0{,}086$ & $0{,}061 \pm 0{,}030$ & $0{,}058 \pm 0{,}027$ \\
+        Solo local & 3 & $0{,}392 \pm 0{,}018$ & $0{,}005 \pm 0{,}001$ & $0{,}003 \pm 0{,}001$ \\
         \hline
     \end{tabular}
 \end{table}
@@ -64,20 +64,20 @@ porque a medida que la distribución de cada cliente se aleja más de la global,
 Con un reparto IID, el valor esperado de la pérdida de cada cliente coincide con la pérdida global,
 $\mathbb{E}[F_k(w)] = f(w)$, por lo que todas las actualizaciones locales apuntan aproximadamente hacia el mismo
 óptimo y promediarlas se comporta de forma parecida a un SGD centralizado. Con $\alpha=1$ todos los clientes tienen
-ejemplos de las 10 clases, aunque en proporciones desiguales, y la pérdida respecto a IID es de solo 1.4 puntos.
+ejemplos de las 10 clases, aunque en proporciones desiguales, y la pérdida respecto a IID es de solo 1{,}4 puntos.
 \\
 
-Con $\alpha=0.1$ y $k=2$ la caída es mucho mayor (13 y 34 puntos respecto a IID). Cada cliente solo conoce una o
+Con $\alpha=0{,}1$ y $k=2$ la caída es mucho mayor (13 y 34 puntos respecto a IID). Cada cliente solo conoce una o
 dos clases dominantes, de modo que el óptimo de su función local $F_k$ está lejos del óptimo global. Durante el
 entrenamiento local cada modelo se desplaza hacia su propio óptimo (\textit{client drift}) y la media de estos
 modelos no coincide con el óptimo de la función global. A esto se suma una convergencia más lenta: entre las
-rondas 20 y 30, la curva de $\alpha=0.1$ todavía mejora 4.9 puntos frente a 1 punto en IID. Aun así, según la
+rondas 20 y 30, la curva de $\alpha=0{,}1$ todavía mejora 4{,}9 puntos frente a 1 punto en IID. Aun así, según la
 teoría, aunque se aumente el número de rondas el resultado se estabiliza por debajo del de IID.
 \\
 
-El caso de $k=2$ es el más extremo, ya que la proporción Dirichlet con $\alpha=0.1$ entre las dos clases de cada
+El caso de $k=2$ es el más extremo, ya que la proporción Dirichlet con $\alpha=0{,}1$ entre las dos clases de cada
 cliente hace que, en la práctica, la mayoría tenga una sola clase dominante (Figura~\ref{fig:q1_shards}). 
-Además, es la configuración con mayor desviación entre semillas ($\pm 0.086$), porque el reparto depende
+Además, es la configuración con mayor desviación entre semillas ($\pm 0{,}086$), porque el reparto depende
 de la semilla.
 \\
 
@@ -89,46 +89,46 @@ clases equilibradas, pero solo ha visto las pocas clases de su cliente y únicam
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/shards_s0.png}\\
-        \small Semilla 0 (acc. $0.407$)
+        \small Semilla 0 (acc. $0{,}407$)
     \end{minipage}
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/shards_s1.png}\\
-        \small Semilla 1 (acc. $0.479$)
+        \small Semilla 1 (acc. $0{,}479$)
     \end{minipage}
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/shards_s2.png}\\
-        \small Semilla 2 (acc. $0.626$)
+        \small Semilla 2 (acc. $0{,}626$)
     \end{minipage}
     \\[0.3cm]
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/shards_s3.png}\\
-        \small Semilla 3 (acc. $0.490$)
+        \small Semilla 3 (acc. $0{,}490$)
     \end{minipage}
     \begin{minipage}{0.32\textwidth}
         \centering
         \includegraphics[width=\textwidth]{experiments/1_heterogeneidad/shards_s4.png}\\
-        \small Semilla 4 (acc. $0.573$)
+        \small Semilla 4 (acc. $0{,}573$)
     \end{minipage}
-    \caption{Reparto Dirichlet Shards ($k=2$, $\alpha=0.1$) con cada semilla y su \textit{accuracy} final.}
+    \caption{Reparto Dirichlet Shards ($k=2$, $\alpha=0{,}1$) con cada semilla y su \textit{accuracy} final.}
     \label{fig:q1_shards}
 \end{figure}
 
 \subsubsection{¿Cómo cambia la estabilidad de las curvas y por qué?}
-El centralizado, IID y $\alpha=1$ tienen curvas suaves, con una oscilación inferior a $0.006$. Con datos IID
+El centralizado, IID y $\alpha=1$ tienen curvas suaves, con una oscilación inferior a $0{,}006$. Con datos IID
 cualquier subconjunto de 5 clientes es representativo de la distribución global, de modo que la actualización
 agregada apenas depende de qué clientes se hayan seleccionado en la ronda.
 \\
 
-En cambio, la oscilación de $\alpha=0.1$ y $k=2$ es unas 10 y 20 veces mayor que la de IID. Con $C=0.5$ los
+En cambio, la oscilación de $\alpha=0{,}1$ y $k=2$ es unas 10 y 20 veces mayor que la de IID. Con $C=0{,}5$ los
 clientes seleccionados cambian en cada ronda, y con ellos la mezcla de clases que se entrena: el modelo global se
 inclina hacia las clases de los clientes elegidos y empeora en las demás, lo que produce curvas en diente de
 sierra.
 \\
 
-Por último, el solo local es estable (oscilación de $0.005$) porque no hay muestreo de clientes ni agregación,
+Por último, el solo local es estable (oscilación de $0{,}005$) porque no hay muestreo de clientes ni agregación,
 pero su curva es prácticamente plana: cada modelo solo sigue ajustando las mismas clases, por lo que en este caso
 la estabilidad no indica un buen aprendizaje.
 
@@ -136,11 +136,11 @@ la estabilidad no indica un buen aprendizaje.
 
 Los escenarios a evaluar son:
 \begin{itemize}
-    \item Épocas locales: $E \in \{1, 5\}$
+    \item Épocas locales: $E \in \{1;\ 5\}$
     \item Particionado:
         \begin{itemize}
             \item IID, con 3 semillas (0--2).
-            \item No-IID: Dirichlet con $\alpha=0.1$, con 5 semillas (0--4).
+            \item No-IID: Dirichlet con $\alpha=0{,}1$, con 5 semillas (0--4).
         \end{itemize}
 \end{itemize}
 
@@ -164,33 +164,33 @@ Las ejecuciones con $E=1$ son las del experimento de heterogeneidad.
         \hline
         Reparto & $E$ & Semillas & Accuracy final & Oscilación & Salto medio \\
         \hline
-        IID & 1 & 3 & $0.852 \pm 0.002$ & $0.004 \pm 0.001$ & $0.002 \pm 0.000$ \\
-        IID & 5 & 3 & $0.886 \pm 0.000$ & $0.002 \pm 0.000$ & $0.002 \pm 0.001$ \\
-        Dirichlet $\alpha=0.1$ & 1 & 5 & $0.722 \pm 0.043$ & $0.034 \pm 0.010$ & $0.040 \pm 0.012$ \\
-        Dirichlet $\alpha=0.1$ & 5 & 5 & $0.757 \pm 0.040$ & $0.033 \pm 0.013$ & $0.040 \pm 0.011$ \\
+        IID & 1 & 3 & $0{,}852 \pm 0{,}002$ & $0{,}004 \pm 0{,}001$ & $0{,}002 \pm 0{,}000$ \\
+        IID & 5 & 3 & $0{,}886 \pm 0{,}000$ & $0{,}002 \pm 0{,}000$ & $0{,}002 \pm 0{,}001$ \\
+        Dirichlet $\alpha=0{,}1$ & 1 & 5 & $0{,}722 \pm 0{,}043$ & $0{,}034 \pm 0{,}010$ & $0{,}040 \pm 0{,}012$ \\
+        Dirichlet $\alpha=0{,}1$ & 5 & 5 & $0{,}757 \pm 0{,}040$ & $0{,}033 \pm 0{,}013$ & $0{,}040 \pm 0{,}011$ \\
         \hline
     \end{tabular}
 \end{table}
 
 \subsubsection{¿Cómo afecta el número de épocas locales?}
-Aumentar $E$ de 1 a 5 mejora la \textit{accuracy} final en ambos escenarios en una cantidad similar, de unos 3.5
+Aumentar $E$ de 1 a 5 mejora la \textit{accuracy} final en ambos escenarios en una cantidad similar, de unos 3{,}5
 puntos, y acelera la convergencia.
 \\
 
-\textbf{IID.} Con $E=5$ la \textit{accuracy} final pasa de $0.852$ a $0.886$. Esto ocurre porque el aumento
-de número de epochs locales se traduce a un mayor número de pasos por ronda en cada cliente (188 $\rightarrow$ 940)
-como con datos IID todos los clientes optimizan aproximadamente la misma función, ese trabajo adicional avanza en 
-la misma dirección y se suma al promediar. Algo esperado también era que la convergencia sea más rápida.
+\textbf{IID.} Con $E=5$ la \textit{accuracy} final pasa de $0{,}852$ a $0{,}886$. Más épocas locales suponen más pasos de SGD por
+ronda en cada cliente (de 188 a 940). Como con datos IID todos los clientes optimizan aproximadamente la misma
+función, ese trabajo adicional avanza en la misma dirección y se suma al promediar. Por eso, además, la convergencia
+es más rápida.
 \\
 
 \textbf{No-IID.} En este escenario aumentar $E$ tiene dos efectos opuestos. Por un lado, cada ronda avanza más,
 igual que en IID. Por otro, cada modelo local se desplaza más hacia el óptimo de sus pocas clases, lo que aumenta
 el \textit{client drift}. En nuestros resultados domina el primer efecto: la \textit{accuracy} final pasa de
-$0.722$ a $0.757$, y con $E=5$ se alcanza en unas 10 rondas el valor que $E=1$ obtiene al final.
+$0{,}722$ a $0{,}757$, y con $E=5$ se alcanza en unas 10 rondas el valor que $E=1$ obtiene al final.
 \\
 
-Sin embargo, el segundo efecto también está presente: la diferencia con IID no se reduce (13.0 puntos con $E=1$ y
-12.9 con $E=5$) y la oscilación se mantiene igual ($0.034$ frente a $0.033$). Es decir, más épocas locales aceleran
+Sin embargo, el segundo efecto también está presente: la diferencia con IID no se reduce (13{,}0 puntos con $E=1$ y
+12{,}9 con $E=5$) y la oscilación se mantiene igual ($0{,}034$ frente a $0{,}033$). Es decir, más épocas locales aceleran
 el aprendizaje, pero no corrigen la penalización por la heterogeneidad de los datos. Mientras que en IID el modelo
 alcanza aproximadamente el techo, en no-IID se queda 13 puntos por debajo.
 \\
@@ -198,14 +198,14 @@ alcanza aproximadamente el techo, en no-IID se queda 13 puntos por debajo.
 \subsection{Participación}
 Los escenarios a evaluar son:
 \begin{itemize}
-    \item Fracción de clientes por ronda: $C \in \{0.3, 0.5, 1.0\}$
-    \item Particionado: Dirichlet con $\alpha=0.1$, con 3 semillas (0--2).
+    \item Fracción de clientes por ronda: $C \in \{0{,}3;\ 0{,}5;\ 1{,}0\}$
+    \item Particionado: Dirichlet con $\alpha=0{,}1$, con 3 semillas (0--2).
 \end{itemize}
 
 El resto de la configuración es la de por defecto y las métricas son las mismas que en los experimentos anteriores.
-Como en este caso se usan 3 semillas, la \textit{accuracy} final con $C=0.5$ ($0.741$) difiere de la de los
-experimentos anteriores ($0.722$, con 5 semillas), debido a la alta variabilidad entre semillas del reparto
-$\alpha=0.1$.
+Como en este caso se usan 3 semillas, la \textit{accuracy} final con $C=0{,}5$ ($0{,}741$) difiere de la de los
+experimentos anteriores ($0{,}722$, con 5 semillas), debido a la alta variabilidad entre semillas del reparto
+$\alpha=0{,}1$.
 
 \begin{figure}[H]
     \centering
@@ -231,9 +231,9 @@ $\alpha=0.1$.
         \hline
         $C$ & Clientes & Accuracy final & Oscilación & Salto medio & MB/ronda & MB total \\
         \hline
-        0.3 & 3 & $0.687 \pm 0.025$ & $0.046 \pm 0.008$ & $0.072 \pm 0.013$ & 4.8 & 143.4 \\
-        0.5 & 5 & $0.741 \pm 0.048$ & $0.028 \pm 0.005$ & $0.033 \pm 0.007$ & 8.0 & 239.1 \\
-        1.0 & 10 & $0.790 \pm 0.017$ & $0.007 \pm 0.002$ & $0.006 \pm 0.000$ & 15.9 & 478.1 \\
+        0{,}3 & 3 & $0{,}687 \pm 0{,}025$ & $0{,}046 \pm 0{,}008$ & $0{,}072 \pm 0{,}013$ & 4{,}8 & 143{,}4 \\
+        0{,}5 & 5 & $0{,}741 \pm 0{,}048$ & $0{,}028 \pm 0{,}005$ & $0{,}033 \pm 0{,}007$ & 8{,}0 & 239{,}1 \\
+        1{,}0 & 10 & $0{,}790 \pm 0{,}017$ & $0{,}007 \pm 0{,}002$ & $0{,}006 \pm 0{,}000$ & 15{,}9 & 478{,}1 \\
         \hline
     \end{tabular}
 \end{table}
@@ -241,15 +241,15 @@ $\alpha=0.1$.
 \subsubsection{Relación entre la accuracy y los bytes transmitidos}
 A medida que aumenta $C$, la \textit{accuracy} final mejora unos 5 puntos en cada
 paso y las curvas se vuelven mucho más estables: la oscilación con $C=1$
-es 4 veces menor que con $C=0.5$ y 6.5 veces menor que con $C=0.3$. Esto confirma que el diente de sierra 
+es 4 veces menor que con $C=0{,}5$ y 6{,}5 veces menor que con $C=0{,}3$. Esto confirma que el diente de sierra 
 observado en los experimentos anteriores se debe al muestreo de clientes. Con $C=1$ participan todos los clientes 
 en cada ronda, por lo que la mezcla de clases entrenada es siempre la misma y el modelo global deja de inclinarse 
-hacia las clases de los clientes seleccionados. Con $C=0.3$, en cambio, solo participan 3 clientes y en cada ronda 
+hacia las clases de los clientes seleccionados. Con $C=0{,}3$, en cambio, solo participan 3 clientes y en cada ronda 
 faltan muchas clases, lo que da lugar a la mayor oscilación.
 \\
 
-Sin embargo, incluso con la participación completa la \textit{accuracy} final ($0.790$) queda por debajo de la de
-IID ($0.852$, con $C=0.5$). Que participen todos los clientes elimina la oscilación, pero no el \textit{client
+Sin embargo, incluso con la participación completa la \textit{accuracy} final ($0{,}790$) queda por debajo de la de
+IID ($0{,}852$, con $C=0{,}5$). Que participen todos los clientes elimina la oscilación, pero no el \textit{client
 drift}: cada cliente sigue desplazándose hacia el óptimo de sus pocas clases, y esto es lo que limita el resultado
 final.
 \\
@@ -269,13 +269,13 @@ más a la del óptimo global.
 \subsection{FedAvg frente FedProx}
 Los escenarios a evaluar son:
 \begin{itemize}
-    \item Método: FedAvg ($\mu=0$) y FedProx con $\mu \in \{0.01, 0.1, 1\}$.
-    \item Particionado: IID y Dirichlet con $\alpha=0.1$.
+    \item Método: FedAvg ($\mu=0$) y FedProx con $\mu \in \{0{,}01;\ 0{,}1;\ 1\}$.
+    \item Particionado: IID y Dirichlet con $\alpha=0{,}1$.
 \end{itemize}
 
 Todas las configuraciones se ejecutaron con 5 semillas (0--4) y el resto de la configuración es la de por defecto.
 Las ejecuciones con FedAvg son las del experimento de heterogeneidad. Como FedProx solo cambia
-la pérdida del cliente, los bytes transmitidos son los mismos en todos los casos (239.1 MB).
+la pérdida del cliente, los bytes transmitidos son los mismos en todos los casos (239{,}1 MB).
 
 \begin{figure}[H]
     \centering
@@ -294,15 +294,15 @@ la pérdida del cliente, los bytes transmitidos son los mismos en todos los caso
         \hline
         Escenario & Método & Accuracy final & Oscilación & Salto medio \\
         \hline
-        IID & FedAvg & $0.852 \pm 0.001$ & $0.003 \pm 0.001$ & $0.002 \pm 0.001$ \\
-         & FedProx $\mu=0.01$ & $0.852 \pm 0.001$ & $0.003 \pm 0.001$ & $0.002 \pm 0.001$ \\
-         & FedProx $\mu=0.1$ & $0.850 \pm 0.001$ & $0.003 \pm 0.001$ & $0.002 \pm 0.000$ \\
-         & FedProx $\mu=1$ & $0.832 \pm 0.001$ & $0.004 \pm 0.001$ & $0.002 \pm 0.001$ \\
+        IID & FedAvg & $0{,}852 \pm 0{,}001$ & $0{,}003 \pm 0{,}001$ & $0{,}002 \pm 0{,}001$ \\
+         & FedProx $\mu=0{,}01$ & $0{,}852 \pm 0{,}001$ & $0{,}003 \pm 0{,}001$ & $0{,}002 \pm 0{,}001$ \\
+         & FedProx $\mu=0{,}1$ & $0{,}850 \pm 0{,}001$ & $0{,}003 \pm 0{,}001$ & $0{,}002 \pm 0{,}000$ \\
+         & FedProx $\mu=1$ & $0{,}832 \pm 0{,}001$ & $0{,}004 \pm 0{,}001$ & $0{,}002 \pm 0{,}001$ \\
         \hline
-        Dirichlet $\alpha=0.1$ & FedAvg & $0.722 \pm 0.043$ & $0.034 \pm 0.010$ & $0.040 \pm 0.012$ \\
-         & FedProx $\mu=0.01$ & $0.723 \pm 0.042$ & $0.034 \pm 0.010$ & $0.040 \pm 0.012$ \\
-         & FedProx $\mu=0.1$ & $0.724 \pm 0.041$ & $0.034 \pm 0.011$ & $0.040 \pm 0.014$ \\
-         & FedProx $\mu=1$ & $0.707 \pm 0.037$ & $0.035 \pm 0.016$ & $0.039 \pm 0.017$ \\
+        Dirichlet $\alpha=0{,}1$ & FedAvg & $0{,}722 \pm 0{,}043$ & $0{,}034 \pm 0{,}010$ & $0{,}040 \pm 0{,}012$ \\
+         & FedProx $\mu=0{,}01$ & $0{,}723 \pm 0{,}042$ & $0{,}034 \pm 0{,}010$ & $0{,}040 \pm 0{,}012$ \\
+         & FedProx $\mu=0{,}1$ & $0{,}724 \pm 0{,}041$ & $0{,}034 \pm 0{,}011$ & $0{,}040 \pm 0{,}014$ \\
+         & FedProx $\mu=1$ & $0{,}707 \pm 0{,}037$ & $0{,}035 \pm 0{,}016$ & $0{,}039 \pm 0{,}017$ \\
         \hline
     \end{tabular}
 \end{table}
@@ -317,16 +317,16 @@ El término proximal limita cuánto se aleja cada cliente de $w_t$, pero no camb
 En un escenario no-IID esto podría parecer beneficioso, ya que los clientes recorren menos camino hacia su óptimo
 local. Sin embargo, tras cada ronda siguen apuntando hacia él, de modo que se recorta por igual la desviación y
 el avance útil. Por ello, con $\mu=1$ no se obtiene ninguna mejora en el escenario no-IID, sino un resultado algo
-peor (de $0.722$ a $0.707$).
+peor (de $0{,}722$ a $0{,}707$).
 \\
 
-En el escenario IID el resultado también empeora (de $0.852$ a $0.832$), ya que con este reparto todos los
+En el escenario IID el resultado también empeora (de $0{,}852$ a $0{,}832$), ya que con este reparto todos los
 clientes apuntan, en promedio, hacia el óptimo global. No hay \textit{client drift} que corregir, y limitar el
 desplazamiento solo frena el avance de cada ronda, con un efecto parecido a reducir la tasa de aprendizaje.
 
 \subsection{Comunicación}
 En este experimento se compara la subida sin comprimir (\texttt{float32}) con la cuantización \texttt{int8} descrita
-en la sección de comunicación, empleando la configuración por defecto (Dirichlet con $\alpha=0.1$) y 5 semillas
+en la sección de comunicación, empleando la configuración por defecto (Dirichlet con $\alpha=0{,}1$) y 5 semillas
 (0--4). Las ejecuciones sin comprimir son las del experimento de heterogeneidad.
 
 \begin{figure}[H]
@@ -346,8 +346,8 @@ en la sección de comunicación, empleando la configuración por defecto (Dirich
         \hline
         Codec & Accuracy final & Oscilación & MB subida & MB total \\
         \hline
-        \texttt{float32} & $0.722 \pm 0.043$ & $0.034 \pm 0.010$ & 119.5 & 239.1 \\
-        \texttt{int8} & $0.722 \pm 0.043$ & $0.034 \pm 0.010$ & 29.9 & 149.4 \\
+        \texttt{float32} & $0{,}722 \pm 0{,}043$ & $0{,}034 \pm 0{,}010$ & 119{,}5 & 239{,}1 \\
+        \texttt{int8} & $0{,}722 \pm 0{,}043$ & $0{,}034 \pm 0{,}010$ & 29{,}9 & 149{,}4 \\
         \hline
     \end{tabular}
 \end{table}
@@ -358,13 +358,13 @@ de comunicación.
 \\
 
 \textbf{Ahorro.} Cada parámetro pasa de ocupar 4 bytes a ocupar 1, por lo que la subida se reduce un 75\,\% (de
-119.5 MB a 29.9 MB). Sin embargo, la bajada no se comprime y supone la mitad del tráfico, de modo que el ahorro
-sobre el total transmitido es del 37.5\,\% (de 239.1 MB a 149.4 MB).
+119{,}5 MB a 29{,}9 MB). Sin embargo, la bajada no se comprime y supone la mitad del tráfico, de modo que el ahorro
+sobre el total transmitido es del 37{,}5\,\% (de 239{,}1 MB a 149{,}4 MB).
 \\
 
 \textbf{Pérdida.} Como se observa en la Tabla~\ref{tab:q5}, la \textit{accuracy} final y la oscilación coinciden
 en ambos casos, por lo que la pérdida no es apreciable. Esto se debe a que se cuantiza la diferencia $\Delta$ respecto al modelo global y no los
-pesos. Como en una ronda los pesos cambian poco, el rango de $\Delta$ es pequeño y el error de redondeo. Además, 
+pesos. Como en una ronda los pesos cambian poco, el rango de $\Delta$ es pequeño, y también lo es el error de redondeo. Además, 
 este error no se acumula, ya que en la siguiente ronda los clientes parten del nuevo modelo global.
 \\
 
@@ -373,8 +373,9 @@ este error no se acumula, ya que en la siguiente ronda los clientes parten del n
 En este experimento se repite el experimento de heterogeneidad con la CNN descrita en la sección de modelos y se
 compara con el MLP. Se emplean los mismos escenarios y la misma configuración, con 3 semillas (0--2) en todos los
 casos. Para el MLP se reutilizan las ejecuciones del experimento de heterogeneidad con esas 3 semillas, por lo que
-sus valores difieren ligeramente de los obtenidos con 5 semillas (por ejemplo, $0.741$ frente a $0.722$ con
-Dirichlet $\alpha=0.1$).
+sus valores difieren ligeramente de los obtenidos con 5 semillas (por ejemplo, $0{,}741$ frente a $0{,}722$ con
+Dirichlet $\alpha=0{,}1$). El centralizado del MLP procede de otra ejecución con las mismas semillas y difiere en una
+milésima del de la Tabla~\ref{tab:q1} (0{,}889 frente a 0{,}888).
 
 \begin{figure}[H]
     \centering
@@ -394,12 +395,12 @@ Dirichlet $\alpha=0.1$).
         \hline
         Escenario & MLP & CNN & Diferencia \\
         \hline
-        IID & $0.852 \pm 0.002$ & $0.903 \pm 0.003$ & $+5.1$ \\
-        Dirichlet $\alpha=1$ & $0.838 \pm 0.002$ & $0.894 \pm 0.002$ & $+5.6$ \\
-        Dirichlet $\alpha=0.1$ & $0.741 \pm 0.048$ & $0.833 \pm 0.033$ & $+9.3$ \\
-        $k=2$ clases & $0.505 \pm 0.113$ & $0.628 \pm 0.076$ & $+12.3$ \\
-        Centralizado & $0.889 \pm 0.001$ & $0.913 \pm 0.001$ & $+2.4$ \\
-        Solo local ($\alpha=0.1$) & $0.392 \pm 0.018$ & $0.456 \pm 0.015$ & $+6.5$ \\
+        IID & $0{,}852 \pm 0{,}002$ & $0{,}903 \pm 0{,}003$ & $+5{,}1$ \\
+        Dirichlet $\alpha=1$ & $0{,}838 \pm 0{,}002$ & $0{,}894 \pm 0{,}002$ & $+5{,}6$ \\
+        Dirichlet $\alpha=0{,}1$ & $0{,}741 \pm 0{,}048$ & $0{,}833 \pm 0{,}033$ & $+9{,}3$ \\
+        $k=2$ clases & $0{,}505 \pm 0{,}113$ & $0{,}628 \pm 0{,}076$ & $+12{,}3$ \\
+        Centralizado & $0{,}889 \pm 0{,}001$ & $0{,}913 \pm 0{,}001$ & $+2{,}4$ \\
+        Solo local ($\alpha=0{,}1$) & $0{,}392 \pm 0{,}018$ & $0{,}456 \pm 0{,}015$ & $+6{,}5$ \\
         \hline
     \end{tabular}
 \end{table}
@@ -409,21 +410,21 @@ La CNN supera al MLP en todos los escenarios, y la ventaja es mayor cuanto más 
 heterogeneidad sigue penalizando a ambos modelos.
 \\
 
-\textbf{Accuracy.} Como se observa en la Tabla~\ref{tab:q6}, la CNN mejora la \textit{accuracy} final entre 2.4 y
-12.3 puntos, y en la Figura~\ref{fig:q6_curvas} su curva queda por encima de la del MLP prácticamente desde la primera
-ronda. La arquitectura CNN es más apropiada cuando se trata de procesar imágenes como valores de entrada, obteniendo
-características más útiles y empleando un número más pequeño de parámetros con respecto del modelo MLP.
+\textbf{Accuracy.} Como se observa en la Tabla~\ref{tab:q6}, la CNN mejora la \textit{accuracy} final entre 2{,}4 y
+12{,}3 puntos, y en la Figura~\ref{fig:q6_curvas} su curva queda por encima de la del MLP prácticamente desde la primera
+ronda. La CNN aprovecha la estructura espacial de las imágenes: sus filtros extraen características locales que se
+repiten en toda la imagen, y lo hace con menos de la mitad de parámetros que el MLP (83.658 frente a 199.210).
 \\
 
-\textbf{Heterogeneidad.} La diferencia entre ambos modelos crece con la heterogeneidad: de 5.1 puntos en IID a 9.3
-con Dirichlet $\alpha=0.1$ y 12.3 con $k=2$ clases. Entre IID y Dirichlet $\alpha=0.1$ la CNN pierde 7.0 puntos y el
-MLP 11.2, y con $k=2$ clases, 27.4 y 34.7 puntos respectivamente. Esto coincide con la Tabla~\ref{tab:cnn_variantes},
-donde GroupNorm mejora más a la CNN con Dirichlet $\alpha=0.1$ que con IID. Sin embargo, el \textit{client drift} no
-desaparece, ya que depende del reparto de los datos: con $k=2$ clases la CNN se queda a 28.4 puntos del
+\textbf{Heterogeneidad.} La diferencia entre ambos modelos crece con la heterogeneidad: de 5{,}1 puntos en IID a 9{,}3
+con Dirichlet $\alpha=0{,}1$ y 12{,}3 con $k=2$ clases. Entre IID y Dirichlet $\alpha=0{,}1$ la CNN pierde 7{,}0 puntos y el
+MLP 11{,}2, y con $k=2$ clases, 27{,}4 y 34{,}7 puntos respectivamente. Esto coincide con la Tabla~\ref{tab:cnn_variantes},
+donde GroupNorm mejora más a la CNN con Dirichlet $\alpha=0{,}1$ que con IID. Sin embargo, el \textit{client drift} no
+desaparece, ya que depende del reparto de los datos: con $k=2$ clases la CNN se queda a 28{,}4 puntos del
 entrenamiento centralizado.
 \\
 
 
-\textbf{Comunicación.} Al tener menos parámetros, la CNN transmite 2.4 veces menos bytes que el MLP en las mismas 30
-rondas (100.4 MB frente a 239.1 MB). Por tanto, en este caso se obtiene a la vez una mayor \textit{accuracy} y un
+\textbf{Comunicación.} Al tener menos parámetros, la CNN transmite 2{,}4 veces menos bytes que el MLP en las mismas 30
+rondas (100{,}4 MB frente a 239{,}1 MB). Por tanto, en este caso se obtiene a la vez una mayor \textit{accuracy} y un
 menor coste de comunicación.

@@ -27,7 +27,7 @@ toma $s=1$ para evitar la división entre cero. El servidor reconstruye los peso
 \\
 
 Cada parámetro pasa de ocupar 4 bytes a ocupar 1, más 4 bytes por tensor para la escala, por lo que la subida
-se reduce aproximadamente a la cuarta parte. Este codec se activa con \texttt{- -set server.codec=int8}.
+se reduce aproximadamente a la cuarta parte. Este codec se activa con \texttt{-{}-set server.codec=int8}.
 
 \subsection{Top-k (extensión)}
 Como extensión opcional se implementó una compresión que solo envía las componentes más grandes de la
@@ -38,5 +38,5 @@ en \texttt{server.topk\_fraction} y $n$ el número de elementos del tensor. Se e
 no recibidas se consideran nulas, de modo que esos pesos se mantienen iguales a los del modelo global.
 \\
 
-Al ocupar 8 bytes por componente enviada en lugar de 4, este codec solo reduce la subida si $f < 0.5$. Con el valor
-por defecto $f = 0.1$ la subida se reduce a la quinta parte. Se activa con \texttt{--set server.codec=topk}.
+Al ocupar 8 bytes por componente enviada en lugar de 4, este codec solo reduce la subida si $f < 0{,}5$. Con el valor
+por defecto $f = 0{,}1$ la subida se reduce a la quinta parte. Se activa con \texttt{-{}-set server.codec=topk}.

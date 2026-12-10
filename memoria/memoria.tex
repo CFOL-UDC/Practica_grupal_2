@@ -34,18 +34,17 @@ Hugo Varela Sánchez}
 \maketitle
 
 \begin{abstract}
-Desarrollo de un sistema federado simulado en un solo ordenador empleando el conjunto
-de datos de \textit{Fashion-MNIST}. Se gestionaron tareas, tales como el reparto de datos 
-entre los clientes utilizando variantes como IID, Dirichlet y Dirichlet Shards, el entrenamiento 
-de los modelos locales (MLP y CNN) en los clientes y la recepción de sus actualizaciones en el 
-servidor para realizar la agregación mediante algoritmos como FedAVG y SCAFFOLD. También se 
-registró el coste de las comunicaciones implicadas dentro de este proceso. El objetivo principal 
-junto con estas implementaciones es realizar diferentes experimentos que permitan evaluar el 
-impacto de la heterogeneidad de los datos en un sistema federado mediante el registro de resultados 
-y gráficas, así como la variación de los hiperparámetros tanto del lado del cliente como el del servidor. Además, se estudia el aprendizaje continuo con River
-sobre un flujo con cambios conceptuales y se describe nuestra solución al reto de aprendizaje federado.
+Implementamos desde cero un sistema de aprendizaje federado simulado con \textit{Fashion-MNIST}: repartos IID,
+Dirichlet y por número de clases, modelos MLP y CNN, agregación con FedAvg, FedProx y SCAFFOLD, y medida y
+compresión de la comunicación. Con él estudiamos el efecto de la heterogeneidad de los datos, de las épocas locales,
+de la participación y de la cuantización: con el MLP, la \textit{accuracy} baja de 0,852 con datos IID a 0,722 con
+Dirichlet $\alpha=0{,}1$, y la CNN con GroupNorm reduce esa caída (0,903 y 0,833). En la parte de aprendizaje
+continuo, sobre el flujo Elec2 con River, un detector ADWIN sube un Naive Bayes incremental del 71,3 al 81,9\,\%, y
+el Adaptive Random Forest llega al 87,5\,\%. Por último, en el reto de aprendizaje federado (100 clientes muy
+heterogéneos y hasta un 20\,\% de atacantes), los clientes suben estadísticos agregados y el servidor calcula el
+clasificador en forma cerrada; nuestra versión final obtiene un 83,57\,\%, el primer puesto de la clasificación.
 
-\keywords{Particionado, Modelos locales, Agregación de resultados}
+\keywords{Aprendizaje federado, Heterogeneidad, Aprendizaje continuo, Concept drift, Robustez ante atacantes}
 \end{abstract}
 
 

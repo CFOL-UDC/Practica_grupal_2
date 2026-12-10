@@ -433,7 +433,8 @@ Con la v10 a 0,15 puntos del primer puesto, probamos dos tipos de cambio. La v11
 clientes: cada uno mandaba primero las formas de las clases que el servidor tenía peor cubiertas. En local
 quedaba igual que la v10 (entre $-$0,01 y +0,04 según el grupo de semillas), pero en la clasificación bajó a
 83,32\,\%. La v12, en cambio, solo tocaba la predicción: quita el ridge de la mezcla (se sigue calculando,
-pero con peso 0) y sube el término $d/(2n_c)$ de 0,36 a 0,5. En local subía una centésima, y en la
+pero con peso 0; no lo eliminamos del envío porque eso habría cambiado lo que suben los clientes y, con ello,
+todo el entrenamiento, de modo que el código entregado ya no sería el que obtuvo la nota) y sube el término $d/(2n_c)$ de 0,36 a 0,5. En local subía una centésima, y en la
 clasificación pasó de 83,38 a 83,43\,\%.
 
 De ahí sacamos una regla que usamos hasta el final. Un cambio que solo afecta a la predicción la web lo mide

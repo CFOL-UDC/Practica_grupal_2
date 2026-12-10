@@ -14,7 +14,7 @@ de PyTorch (\texttt{cross\_entropy}) la incorpora internamente. El número de ne
 \subsection{CNN}
 Como punto de partida se tomó la red convolucional del artículo original de FedAvg~\cite{mcmahan}, formada por dos
 convoluciones $5 \times 5$ de 32 y 64 canales, cada una seguida de ReLU y \textit{max pooling} $2 \times 2$, una
-capa densa de 512 neuronas y la capa de salida. Esta red tiene 1.663.370 parámetros, de los que el 96.6\,\%
+capa densa de 512 neuronas y la capa de salida. Esta red tiene 1.663.370 parámetros, de los que el 96{,}6\,\%
 pertenecen a la capa densa, por lo que se eliminó dicha capa para cumplir con el límite de 100.000 parámetros,
 manteniendo las convoluciones tal y como aparecen en el artículo. Además, se tomaron las siguientes decisiones de
 diseño, orientadas al entrenamiento federado con datos no-IID:
@@ -46,7 +46,7 @@ A partir de este diseño se consideraron tres variantes:
 
 Para la elección de la mejor variante de CNN se tomó como criterio la \textit{accuracy} final sobre el conjunto de
 test, calculada como la media de las 5 últimas rondas de cada ejecución y promediada entre 3 semillas, con IID y
-Dirichlet $\alpha=0.1$. Se mantendría la variante inicial salvo que otra la superase en $\alpha=0.1$ por más de una
+Dirichlet $\alpha=0{,}1$. Se mantendría la variante inicial salvo que otra la superase en $\alpha=0{,}1$ por más de una
 desviación típica:
 
 \begin{table}[H]
@@ -56,11 +56,11 @@ desviación típica:
     \setlength{\tabcolsep}{5pt}
     \begin{tabular}{lccc}
         \hline
-        Variante & Parámetros & IID & Dirichlet $\alpha=0.1$ \\
+        Variante & Parámetros & IID & Dirichlet $\alpha=0{,}1$ \\
         \hline
-        CNN sin GroupNorm & 83.466 & $0.883 \pm 0.002$ & $0.782 \pm 0.046$ \\
-        CNN $3 \times 3$ sin GroupNorm & 50.186 & $0.880 \pm 0.002$ & $0.775 \pm 0.037$ \\
-        CNN con GroupNorm & 83.658 & $0.903 \pm 0.003$ & $0.833 \pm 0.033$ \\
+        CNN sin GroupNorm & 83.466 & $0{,}883 \pm 0{,}002$ & $0{,}782 \pm 0{,}046$ \\
+        CNN $3 \times 3$ sin GroupNorm & 50.186 & $0{,}880 \pm 0{,}002$ & $0{,}775 \pm 0{,}037$ \\
+        CNN con GroupNorm & 83.658 & $0{,}903 \pm 0{,}003$ & $0{,}833 \pm 0{,}033$ \\
         \hline
     \end{tabular}
 \end{table}
@@ -72,5 +72,5 @@ manera.
 \\
 
 La variante $3 \times 3$ queda dentro de la variación entre semillas, mientras que la variante con GroupNorm supera
-a la inicial en 2.0 puntos con IID y en 5.2 con $\alpha=0.1$, por encima de la desviación típica de ambas. Por ello,
+a la inicial en 2{,}0 puntos con IID y en 5{,}2 con $\alpha=0{,}1$, por encima de la desviación típica de ambas. Por ello,
 se eligió la CNN con GroupNorm, implementada en la clase \texttt{CNN}.
