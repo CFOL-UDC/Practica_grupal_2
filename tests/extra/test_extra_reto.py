@@ -132,6 +132,22 @@ def test_envio_con_ruido_se_descarta():
     assert agregador.descartados == {2}
 
 
+def test_envio_exagerado_tambien_en_int8_conserva_cuentas_y_medias():
+    """v14: si el ataque exagera tambien la parte en int8 (y se recorta en +-127), la dispersion no se puede
+    deshacer y se ignora, pero el cliente no se descarta: sus recuentos y medias viajan en float y se recuperan."""
+    x, y = nubes()
+    def exagerar(p):
+        return {k: v * 10 if v.is_floating_point() else (v.float() * 10).round().clamp(-128, 127).to(v.dtype)
+                for k, v in p.items()}
+    agregador, limpio = LDARobusto(), LDARobusto()
+    ronda(clientes(x, y, GRUPOS), agregador, {0: exagerar})
+    ronda(clientes(x, y, GRUPOS), limpio)
+    assert 0 not in agregador.descartados and 0 in agregador.estadisticos
+    assert agregador.estadisticos[0]["dispersion"] is None
+    assert torch.equal(agregador.estadisticos[0]["cuentas"], limpio.estadisticos[0]["cuentas"])
+    assert torch.allclose(agregador.estadisticos[0]["sumas"], limpio.estadisticos[0]["sumas"], rtol=1e-2, atol=1e-1)
+
+
 def test_etiquetas_desplazadas_se_reetiquetan():
     # v5: si las etiquetas de un cliente son una permutacion de las reales, se recuperan sus datos
     x, y = nubes()
@@ -410,8 +426,14 @@ def test_servidor_usa_las_cuentas_del_gradiente():
     u.state_dict = codec.decode(payload, {})
     g, cuentas = RDALogistica().comprobar_gradiente(u)
     assert torch.equal(cuentas.float(), u.state_dict["lr_grad.cuentas"].float())
-    # unas cuentas imposibles (mas ejemplos usados de los que hay) se rechazan
+    # unas cuentas imposibles (mas ejemplos usados de los que hay) hacen que se ignore el gradiente;
+    # v14: como los recuentos del cliente cuadran, el cliente no se descarta (False), solo su gradiente (None)
     falso = dict(payload)
     falso["lr_grad.cuentas"] = payload["lr_grad.cuentas"] + 1000
+    u.state_dict = codec.decode(falso, {})
+    assert RDALogistica().comprobar_gradiente(u) is None
+    # si lo que no cuadra son los recuentos del cliente, si se descarta entero
+    falso = dict(payload)
+    falso["cuentas"] = payload["cuentas"] + 0.5
     u.state_dict = codec.decode(falso, {})
     assert RDALogistica().comprobar_gradiente(u) is False

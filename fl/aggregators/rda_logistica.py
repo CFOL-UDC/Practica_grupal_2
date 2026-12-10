@@ -62,7 +62,7 @@ class RDALogistica(RDABajoRango):
     # Comprobaciones del gradiente que sube cada cliente
     # ------------------------------------------------------------------
     def comprobar_gradiente(self, update: ClientUpdate):
-        '''Devuelve (gradiente, cuentas) corregidos, None si no trae gradiente o False si esta manipulado'''
+        '''Devuelve (gradiente, cuentas) corregidos, None si no trae gradiente (o solo esta mal el gradiente) o False si esta manipulado'''
 
         e = update.state_dict
         if "lr_grad" not in e:
@@ -87,37 +87,37 @@ class RDALogistica(RDABajoRango):
             escala = (e["lr_grad.escala"].double() / k).abs()
             sesgo = e["lr_grad.sesgo"].double() / k
             if g.shape != (len(cuentas), g.shape[1]) or escala.shape != (len(cuentas),):
-                return False
+                return None  # v14: las cuentas cuadran; solo se ignora el gradiente
 
             # La columna del sesgo viaja tambien en float32: tiene que coincidir con la del int8
             # (si tambien han invertido los int8, el producto int8 * escala no cambio de signo)
             if ((g[:, -1] - sesgo).abs() > 0.51 * escala + 1e-6).any():
                 g = -g
                 if ((g[:, -1] - sesgo).abs() > 0.51 * escala + 1e-6).any():
-                    return False
+                    return None  # v14: las cuentas cuadran; solo se ignora el gradiente
 
             # Las probabilidades suman 1: cada columna del gradiente suma 0 (salvo el redondeo del int8)
             if (g.sum(0).abs() > 0.51 * escala.sum() + 1e-6).any():
-                return False
+                return None  # v14: las cuentas cuadran; solo se ignora el gradiente
 
             # El gradiente solo suma parte de los ejemplos del cliente (los de clases con al menos 'minimo'
             # ejemplos, sin los que dejarian una fila casi encima de un solo ejemplo): el cliente manda
             # cuantos ha usado de cada clase y el sintetico se calcula con esas mismas cuentas
             usadas = e["lr_grad.cuentas"].double() / k
             if usadas.shape != cuentas.shape or (usadas - usadas.round()).abs().max() > 1e-3:
-                return False
+                return None  # v14: las cuentas cuadran; solo se ignora el gradiente
             usadas = usadas.round()
             if (usadas < 0).any() or (usadas > cuentas).any() or (usadas[cuentas < self.minimo] != 0).any():
-                return False
+                return None  # v14: las cuentas cuadran; solo se ignora el gradiente
             cuentas = usadas
             n = float(cuentas.sum())
 
             # Columna del sesgo: sum_i p_ic - n_c, entre -n_c y n - n_c
             if (sesgo < -cuentas - 1e-3).any() or (sesgo > n - cuentas + 1e-3).any():
-                return False
+                return None  # v14: las cuentas cuadran; solo se ignora el gradiente
 
         except (KeyError, RuntimeError, IndexError, ValueError):
-            return False
+            return None  # v14: las cuentas cuadran; solo se ignora el gradiente
 
         return g, cuentas
 

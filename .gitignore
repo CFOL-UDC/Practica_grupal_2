@@ -18,3 +18,14 @@ runs/
 # Datos del reto (no se suben al repositorio)
 data/reto/
 .Rhistory
+
+# Archivos auxiliares de LaTeX
+*.aux
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+memoria/*.log
+
+# Lo que genera python reto.py --pack (el envío final está en reto/envio.zip)
+/envio.zip

@@ -10,8 +10,8 @@ para Q1, Q2, Q3, Q4 y Q5). sweep.py la reconoce por su nombre en results/ y solo
 Los decimales se escriben siempre con punto y cifra decimal ("1.0", no "1"): el nombre de la
 carpeta sale de los valores y "a1" y "a1.0" serían dos ejecuciones distintas.
 
-"cnn" no es una pregunta del enunciado: es la comparación de variantes de la CNN de
-decisiones/01-arquitectura-cnn.md (sección 6).
+"cnn" no es una pregunta del enunciado: es la comparación de variantes de la CNN de la
+memoria (sección 2.2).
 """
 
 SEEDS_3 = [0, 1, 2]

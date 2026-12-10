@@ -1,0 +1,32 @@
+\section{Uso de asistentes de inteligencia artificial}
+
+Además de Python (PyTorch, NumPy, pandas, Matplotlib, scikit-learn y River) y de LaTeX para la memoria, hemos
+utilizado asistentes de inteligencia artificial (Claude, de Anthropic, y ChatGPT/Codex, de OpenAI) como apoyo
+durante la práctica. En todo momento revisamos lo que generaban antes de incorporarlo. Su papel fue distinto
+en cada parte:
+
+\begin{itemize}
+    \item \textbf{Parte 2.1 (aprendizaje federado).} El diseño y la implementación (repartos de datos, modelos,
+    servidor, clientes, comunicación y experimentos) son nuestros. Usamos la IA como apoyo en la revisión
+    bibliográfica, por ejemplo para localizar las referencias que citamos en la memoria. También la usamos para
+    verificar que el código era correcto y para implementar los tests unitarios, porque es especialmente útil
+    para detectar casos en los que el código puede fallar.
+
+    \item \textbf{Parte 2.2 (aprendizaje continuo).} El planteamiento y la implementación de los notebooks son
+    nuestros: carga del flujo, evaluación progresiva, estrategia de reinicio con ADWIN y modelos adaptativos. La
+    IA nos ayudó a revisar y completar el código, a detectar incoherencias entre los resultados y el texto, y
+    como apoyo en la redacción de las respuestas a las preguntas, que revisamos y corregimos.
+
+    \item \textbf{Reto.} Nos apoyamos en los asistentes para proponer y comparar alternativas, implementarlas y
+    simularlas en local, para revisar, tras el comentario del profesor sobre la versión 6, que nada de lo que
+    suben los clientes quedara cerca de un ejemplo concreto, y, en la fase final, para simular los ataques
+    sobre la parte comprimida del envío y revisar las constantes en ese escenario.
+\end{itemize}
+
+Para comprobar los resultados, ejecutamos los tests públicos y los nuestros, y simulamos el reto con distintos
+tipos de ataque. Cada cambio lo validamos con semillas distintas de las usadas para ajustarlo, lo que nos llevó
+a descartar mejoras que solo funcionaban en unas semillas concretas. Ejecutamos los notebooks de principio a fin
+y contrastamos cada número de la memoria con las salidas del código. Las decisiones fueron nuestras: qué
+versiones enviar a la clasificación, retirar la versión 6, consultar al profesor antes de usar datos más
+detallados de los clientes y qué variante quedarse como final. Podemos explicar y justificar cada parte del
+trabajo.

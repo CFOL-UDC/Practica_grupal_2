@@ -171,7 +171,7 @@ class ModeloRidge(ModeloRDAPares):
             prior = self.ridge_prior[vistas]
             ridge = (z @ self.ridge_pesos[:, vistas] + self.ridge_sesgo[vistas] - prior) / prior.pow(.8)
             ridge = (ridge - ridge.mean(1, keepdim=True)) / ridge.std(1, keepdim=True).clamp_min(1e-5)
-            base[:, vistas] += .035 * base.std(1, keepdim=True) * ridge
+            base[:, vistas] += 0. * base.std(1, keepdim=True) * ridge  # v12: el ridge no aporta (peso 0)
 
         if not self.pesos_pares.numel():
             return base
@@ -183,7 +183,7 @@ class ModeloRidge(ModeloRDAPares):
             frecuencia = n.log()
             sesgo = self.weight.shape[1] / (2 * n)
             base += .18 * (cobertura.mean() - cobertura) * (logistica - rda)
-            base -= .20 * (frecuencia - frecuencia.mean())
-            base += .36 * (sesgo - sesgo.mean())
+            base -= 1.0 * (frecuencia - frecuencia.mean())  # más corrección de la frecuencia de clase que ve el servidor
+            base += .5 * (sesgo - sesgo.mean())  # v19: vuelve a .5 (como la v12-v14) con la temperatura 1.5
             temperatura_rivales = .75
         return aplicar_pares(x, base, self.pesos_pares, temperatura_rivales)

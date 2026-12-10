@@ -59,20 +59,7 @@ class LDARobusto(Aggregator):
             # v5: la dispersion solo la mandan los primeros clientes (cuando el servidor la pide)
             dispersion = None
             if "dispersion" in e:
-                # La diagonal del int8 tiene que coincidir con la que viaja en float32
-                dispersion = e["dispersion"] / k
-                diagonal = e["diagonal"] / k
-                error_cuantizacion = (e["escala"] / k).abs() * 0.51
-                if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
-                    # v5: si tambien han invertido los int8, el producto int8 * escala no cambio de signo
-                    dispersion = -dispersion
-                    if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
-                        return None
-
-                # Una dispersion no puede tener autovalores negativos
-                autovalores = torch.linalg.eigvalsh(dispersion)
-                if autovalores.min() < -0.01 * autovalores.max().clamp(min=1e-12):
-                    return None
+                dispersion = self.comprobar_dispersion(e, k)  # v14: si no cuadra, solo se pierde la dispersion
 
             sumas = torch.zeros(len(cuentas), filas.shape[1], dtype=torch.float64)
             if "medias" in e:  # cada tensor se corrige por separado (el factor k no se multiplica)
@@ -84,6 +71,34 @@ class LDARobusto(Aggregator):
             return None
 
         return {"cuentas": cuentas * presentes, "sumas": sumas, "dispersion": dispersion, "n": update.n_samples}
+
+
+    def comprobar_dispersion(self, e, k):
+        '''La dispersion corregida, o None si el int8 esta manipulado (v14: el cliente no se descarta por eso;
+        sus cuentas y medias, que viajan en float, ya se han comprobado y se usan igual)'''
+
+        # El codec cuantiza cada fila con su maximo: en cada fila del triangulo solo ese valor llega a 127.
+        # Si hay muchos en el tope, han exagerado el int8 y se ha recortado (no se puede deshacer)
+        filas, columnas = torch.triu_indices(len(e["escala"]), len(e["escala"]))
+        enteros = e["dispersion"][filas, columnas] / e["escala"][filas].abs().clamp(min=1e-30)
+        if int((enteros.abs() > 126.5).sum()) > 2 * len(e["escala"]):
+            return None
+
+        # La diagonal del int8 tiene que coincidir con la que viaja en float32
+        dispersion = e["dispersion"] / k
+        diagonal = e["diagonal"] / k
+        error_cuantizacion = (e["escala"] / k).abs() * 0.51
+        if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
+            # v5: si tambien han invertido los int8, el producto int8 * escala no cambio de signo
+            dispersion = -dispersion
+            if (torch.diagonal(dispersion) - diagonal).abs().gt(error_cuantizacion + 1e-6).any():
+                return None
+
+        # Una dispersion no puede tener autovalores negativos
+        autovalores = torch.linalg.eigvalsh(dispersion)
+        if autovalores.min() < -0.01 * autovalores.max().clamp(min=1e-12):
+            return None
+        return dispersion
 
 
     # Lo que aporta cada cliente quitando las clases que no han pasado la coherencia

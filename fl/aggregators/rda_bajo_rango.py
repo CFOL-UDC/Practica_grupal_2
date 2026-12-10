@@ -55,12 +55,12 @@ class RDABajoRango(LDARobusto):
             # Los vectores tienen que medir 1 (salen de una descomposicion en autovectores)
             vectores = e["vectores"] / k
             if (vectores.norm(dim=2) - 1).abs().max() > 0.05:
-                return None
+                return {}  # v14: las cuentas cuadran; solo se ignoran las formas
 
             # Una forma no puede tener varianza negativa: 1 + valor >= 0
             valores = e["valores"] / k
             if valores.min() < -1.01:
-                return None
+                return {}  # v14: idem
 
         except (KeyError, RuntimeError, IndexError, ValueError):
             return None

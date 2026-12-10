@@ -6,17 +6,20 @@ recorrido.
 
 \begin{figure}[H]
     \centering
-    \includegraphics[width=0.85\textwidth]{reto_versiones.png}
-    \caption{\textit{Accuracy} de cada versión en local (simulador \texttt{reto.py} con un 20\,\% de
-    atacantes y ataques mezclados) y en la clasificación. La línea discontinua indica que la versión
-    final se evaluó en local con otras semillas (20--24). La v6 se retiró por incumplir la regla 1.}
+    \includegraphics[width=\textwidth]{reto_versiones.png}
+    \caption{\textit{Accuracy} de cada versión en local (simulador con un 20\,\% de atacantes y ataques
+    mezclados) y en la clasificación; a la derecha, el detalle desde la v7. Desde la v7, el valor local es la
+    media de 10 semillas, y desde la v12 se muestra también el simulador con ataques sobre la parte en int8
+    del envío (Sección~\ref{sec:int8}). La v6 se retiró por incumplir la regla 1. No aparecen las versiones
+    que solo sirvieron de prueba (v12b, v12c y v13).}
     \label{fig:reto_versiones}
 \end{figure}
 
 \begin{table}[H]
     \centering
-    \caption{Versiones del reto. Local: 20\,\% de atacantes y ataques mezclados (entre 3 y 5 semillas
-    hasta la v5; semillas 20--24 a partir de la v6, con las que la v5 da un 83,18\,\%).}
+    \caption{Versiones del reto. Local: 20\,\% de atacantes y ataques mezclados sobre los valores en float
+    (entre 3 y 5 semillas hasta la v5; semillas 20--24 en la v6, y media de las semillas 0--4 y 20--24 desde
+    la v7). La Tabla~\ref{tab:reto_int8} añade el escenario con ataques también sobre la parte en int8.}
     \label{tab:reto}
     \setlength{\tabcolsep}{5pt}
     \begin{tabular}{llcc}
@@ -30,9 +33,19 @@ recorrido.
         v4 & RDA de bajo rango (direcciones propias de cada clase) & 82,1 & 82,07 \\
         v5 & RDA + regresión logística (DANE) & 82,9 & 83,02 \\
         v6 & + \textit{kernel} sobre centros de 2--3 ejemplos (retirada) & 85,08 & 84,96$^{*}$ \\
-        Final & v5 + ridge con Fourier + RDA por pares & 83,43 & \textit{[pendiente]} \\
+        v7 & v5 + ridge con Fourier + RDA por pares + protecciones & 83,32 & 83,17 \\
+        v8 & v7 + calibración por clase & 83,42 & 83,33 \\
+        v9 & v8 + más corrección de la frecuencia de clase (0,60) & 83,47 & 83,36 \\
+        v10 & ídem con 1,0 & 83,48 & 83,38 \\
+        v11 & v10 + prioridad a las formas de las clases peor cubiertas & 83,47 & 83,32 \\
+        v12 & v10 sin el ridge en la predicción y $d/(2n_c)$ con 0,5 & 83,49 & 83,43 \\
+        v14 & v12 + robustez ante ataques sobre la parte en int8 & 83,49 & 83,48 \\
+        v15 & v14 + mezcla final ajustada para esos ataques & 83,46 & 83,49 \\
+        v18 & v15 + blanqueo fijado con 15 clientes & 83,52 & 83,53 \\
+        v19 & v18 + mezcla final de la v12 (versión final) & \textbf{83,57} & \textbf{83,57} \\
         \hline
-        \multicolumn{4}{l}{\footnotesize $^{*}$ No válida: incumple la regla 1 (Sección~\ref{sec:v6}).}
+        \multicolumn{4}{l}{\footnotesize $^{*}$ No válida: incumple la regla 1 (Sección~\ref{sec:v6}). Las pruebas v12b, v12c y v13,}\\
+        \multicolumn{4}{l}{\footnotesize y las v16 y v17, que no llegamos a enviar, se explican en las Secciones~\ref{sec:int8} y~\ref{sec:final}.}
     \end{tabular}
 \end{table}
 
@@ -244,7 +257,7 @@ distancias: cada centro quedaba a la mitad de distancia de un ejemplo concreto q
 ejemplos vecinos. Por eso la retiramos, aunque nos mostró que las fronteras no lineales podían mejorar
 el resultado.
 
-\subsection{Versión final: fronteras no lineales con estadísticos agregados}
+\subsection{v7: fronteras no lineales con estadísticos agregados}
 Quisimos conservar la idea de la v6 sin subir nada parecido a un ejemplo. La solución fueron las
 características aleatorias de Fourier~\cite{rff}: cada \textit{embedding} se amplía con 96 valores
 $\cos(\hat{x}^\top w+b)$, con $w$ y $b$ aleatorios pero fijados por una semilla común. Un modelo lineal
@@ -261,7 +274,7 @@ para cada par de clases, que reordena las 5 clases más probables.
 Con las mismas semillas que la v6, esta versión pasaba del 83,18\,\% de la v5 al 83,54\,\% en local
 (83,66\,\% con solo el RDA por pares, una diferencia dentro del ruido).
 
-\subsection{Revisión de lo que sube cada cliente}
+\subsubsection{Revisión de lo que sube cada cliente.}
 La observación del profesor sobre la v6 nos llevó a revisar con el mismo criterio todo lo que suben los
 clientes: ¿puede algo quedar casi encima de un ejemplo concreto? Como referencia tomamos las medias de
 clase, que las reglas permiten: en nuestros datos, la media de una clase de 5 o más ejemplos apenas
@@ -275,25 +288,250 @@ llega a un coseno de 0,90 con el más parecido de sus ejemplos. Medimos ese mism
     sobre todos los ejemplos, pero sus pesos ($p_{ic}-y_{ic}$) se concentran en los ejemplos que el
     modelo confunde. Para una clase con un solo ejemplo, su fila del gradiente era prácticamente ese
     ejemplo (coseno $>0{,}99$ en el 10\,\% de los casos), e incluso sin esas clases cerca del 10\,\% de
-    las filas superaba 0,95. Lo corregimos en dos pasos: el gradiente solo usa las clases con al menos 5 ejemplos, y si
-    alguna fila supera 0,90 con un ejemplo, el cliente quita ese ejemplo de la suma y repite. El
-    cliente indica cuántos ejemplos ha usado de cada clase (un recuento) y el servidor calcula el
-    gradiente sintético con esas mismas cuentas.
+    las filas superaba 0,95. Lo corregimos en dos pasos: el gradiente solo usa las clases con al menos
+    5 ejemplos, y si alguna fila supera 0,90 con un ejemplo, el cliente quita ese ejemplo de la suma y
+    repite. El cliente indica cuántos ejemplos ha usado de cada clase (un recuento) y el servidor
+    calcula el gradiente sintético con esas mismas cuentas.
     \item \textbf{Formas de bajo rango.} En clases de 10 a 19 ejemplos, alguna dirección enviada podía
     quedar alineada con un ejemplo concreto (coseno de hasta 0,98). Ahora, si alguna dirección supera
     0,90, esa forma no se envía. Subir el mínimo a 20 ejemplos también lo resolvía, pero costaba
     0,27 puntos.
 \end{itemize}
 Con estas protecciones, ningún vector que sube un cliente supera un coseno de 0,90 con un ejemplo, igual
-que una media de clase. La versión final obtiene un 83,43\,\% en local, solo 0,1 puntos menos. La subida
-máxima sigue por debajo del límite y cada semilla tarda entre 30 y 38\,s.
+que una media de clase. La v7 se quedó en un 83,43\,\% en las semillas 20--24, solo 0,1 puntos menos
+(83,32\,\% de media en 10 semillas), y obtuvo un 83,17\,\% en la clasificación. La subida máxima sigue
+por debajo del límite y cada semilla tarda entre 30 y 38\,s.
+
+\subsection{v8: calibración por clase}
+La v8 parte de una idea sencilla: una clase sostenida por pocos ejemplos tiene su media y, sobre todo, su
+forma peor estimadas, así que conviene fiarse menos de ella. Todos los cambios están en el servidor y en
+la predicción; lo que suben los clientes es exactamente lo mismo que en la v7.
+\begin{itemize}
+    \item \textbf{Calibración por clase.} A la puntuación de cada clase se le suman tres correcciones que
+    dependen del número de ejemplos $n_c$ que la sostienen: se le quita parte de su frecuencia
+    ($-0{,}20\log n_c$), se le suma $0{,}36\,d/(2n_c)$, que favorece a las clases con pocos ejemplos, y, si
+    su forma se calculó con una parte pequeña de sus ejemplos, pesa más la logística que el RDA.
+    \item \textbf{RDA por pares con 6 candidatas.} En cada comparación, ganar a una rival probable cuenta
+    más que ganar a una poco probable: los votos se ponderan por la probabilidad de cada rival.
+    \item \textbf{Ajustes del RDA y de la logística.} Las direcciones propias de cada clase se eligen
+    según cuánto se aleja su varianza de la forma común, medida en la escala de esa forma. Los datos
+    sintéticos se generan por parejas simétricas (el mismo ruido con signo $+$ y $-$, que reduce la
+    varianza), y el paso final de DANE usa 512 ejemplos sintéticos por clase en vez de 300. El peso de la
+    logística pasa de 0,4 a 0,47; el del ridge, de 0,05 a 0,035, y el término proximal de DANE, de
+    0,003 a 0,0015.
+    \item \textbf{Protección ante ráfagas.} El profesor avisó de que en la semilla 1 la última ronda trae
+    muchos atacantes. Para ese caso, si el servidor ya tiene al menos 30 clientes fiables y la mitad o
+    más de los clientes de una ronda no pasan las comprobaciones, la ronda se ignora y se mantiene lo
+    acumulado. En nuestras simulaciones no llegó a activarse, ni siquiera forzando que todos los clientes
+    de la última ronda de la semilla 1 fueran atacantes; en ese escenario la v8 obtiene un 82,88\,\%
+    (82,78\,\% la v7).
+\end{itemize}
+Las constantes de la calibración se ajustaron con el simulador, así que la comparamos con la v7 en dos
+grupos de semillas: en las 20--24 sube de 83,43\,\% a 83,66\,\%, pero en las 0--4 queda igual (83,18\,\%
+frente a 83,20\,\%). De media en las 10 semillas, 83,42\,\% frente a 83,32\,\%. En la clasificación subió de
+83,17\,\% a 83,33\,\%, el segundo puesto.
+Como lo que suben los clientes no cambia, la subida máxima sigue siendo la de la v7, y en nuestras
+pruebas cada semilla tarda entre 41 y 47\,s.
+
+\subsection{El último punto: todo lo que probamos}
+Con la v8 a 0,2 puntos del primer puesto, dedicamos el último tramo a buscar una mejora real. La
+Tabla~\ref{tab:reto_ultimo} resume lo probado. Como las diferencias son de décimas, del orden del ruido
+entre semillas, cada cambio que tuviera constantes ajustables lo comprobamos también con semillas, o
+con ejemplos de validación, distintos de los usados para ajustarlo.
+
+\begin{table}[!htb]
+    \centering
+    \caption{Intentos posteriores a la v7. \emph{Federado}: el sistema completo en local, con un 20\,\% de
+    atacantes (media de 10 semillas). \emph{Centralizado}: la mezcla RDA + logística entrenada
+    directamente con los datos que ve el servidor (semillas 0 y 20), para cribar ideas rápido; se indica la
+    diferencia frente a esa mezcla sin cambios.}
+    \label{tab:reto_ultimo}
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{p{0.6\textwidth}p{0.33\textwidth}}
+        \hline
+        Intento & Resultado \\
+        \hline
+        \multicolumn{2}{l}{\textit{Federado}} \\
+        Ajustar pesos y constantes de la v7 (ridge, logística, RDA por pares, candidatas, mezcla, rango 32 o 48)
+            & hasta +0,2 en las semillas 20--24; +0,03 en las 0--4 \\
+        Quitar el ridge & +0,1 en las semillas 20--24, dentro del ruido \\
+        Paso de DANE en cada reentrenamiento de la logística, no solo al final & 83,31\,\% (v8: 83,42\,\%) \\
+        Más peso a la logística (0,6) & 83,29\,\% (en centralizado, +0,22 y +0,10) \\
+        \multicolumn{2}{l}{\textit{Centralizado}} \\
+        Características de Fourier en la logística & sola: 82,7\,\% sin ellas; 82,6\,\% con 96; 82,0\,\% con 384 \\
+        Logística con $x$ y $x^2$ & +0,08 y +0,12 \\
+        Logística en el espacio blanqueado & +0,10 y +0,04 \\
+        Distancias a las medias como características & 0 y +0,02 \\
+        Contraer la forma de cada clase según su número de ejemplos & entre $-$2,5 y $-$4,8 \\
+        Mezcla de 2 gaussianas por clase (EM) & $-$0,26 y $-$0,22 \\
+        Logística sobre las puntuaciones del RDA (\textit{stacking}) & $-$0,02 y $-$0,14 \\
+        Medias de grupos de 5 ejemplos parecidos & +0,34 y +0,38; no válida (regla 1) \\
+        \multicolumn{2}{l}{\textit{Sobre los 15 modelos guardados (validación en dos mitades)}} \\
+        Combinar RDA y logística de otra forma: 22 variantes (pesos, temperaturas, media de probabilidades, peso según la confianza)
+            & la mejor, +0,04 en una mitad y $-$0,02 en la otra \\
+        \hline
+    \end{tabular}
+\end{table}
+
+Ninguna mejora pasaba de unas décimas, y casi todas desaparecían al cambiar de semillas. Tres resultados
+explican por qué no quedaba más margen:
+\begin{itemize}
+    \item \textbf{El techo sin atacantes.} Sin ningún atacante, la v8 obtiene un 83,60\,\% de media en las
+    10 semillas; con un 20\,\% de atacantes, un 83,42\,\%. Esos 0,18 puntos son el coste de los atacantes:
+    sus clientes no aportan datos útiles, y ninguna defensa puede recuperarlos.
+    \item \textbf{Ser federado no cuesta nada.} Entrenamos en centralizado RDA y logística con exactamente
+    los datos que ve el servidor, y el sistema federado iguala o supera ese resultado (semillas 0, 20 y 21:
+    83,68/83,66/84,00\,\% en centralizado frente a 83,78/83,96/83,92\,\% en federado, sin atacantes).
+    \item \textbf{La distribución de clases ya estaba casi corregida.} Agrupando las clases según cuántos
+    ejemplos ve el servidor, la v8 predice cada grupo entre 0,89 y 1,02 veces lo que aparece en el test. Por
+    eso, de las dos sugerencias del profesor, combinar mejor RDA y logística no mejoraba de forma estable, y
+    aprovechar la distribución de clases que ve el servidor daba solo unas centésimas, aunque en las dos
+    mitades de la validación. Esa segunda es la que recogen la v9 y la v10.
+\end{itemize}
+
+La única idea que mejoraba claramente fue enviar medias de grupos de 5 ejemplos parecidos de una misma
+clase. Antes de usarla se la consultamos al profesor, que la consideró no válida por lo mismo que la v6:
+partir una clase en grupos de ejemplos parecidos conserva dónde está cada ejemplo, como comprimir el
+conjunto de datos perdiendo lo mínimo. Nuestras medidas lo confirmaban: con grupos de 5 formados al azar
+la mezcla perdía 0,68 puntos, y con grupos de 8 la mejora desaparecía, así que venía precisamente de
+agrupar ejemplos casi iguales.
+
+\subsection{v9 y v10: más corrección de la frecuencia de clase}
+De las dos sugerencias del profesor, la de aprovechar la distribución de clases que ve el servidor era la
+única que mejoraba en las dos mitades de la validación, así que la llevamos a la web. El servidor sabe
+cuántos ejemplos $n_c$ de cada clase han subido los clientes, y la calibración de la v8 ya restaba
+$0{,}20\log n_c$ a la puntuación de cada clase para no favorecer de más a las clases frecuentes. La v9 sube
+ese coeficiente a 0,60, y la v10, a 1,0, que equivale a dividir la probabilidad de cada clase por su
+número de ejemplos. No cambia nada más: los clientes suben lo mismo y el entrenamiento es idéntico al de
+la v8, así que la diferencia en la clasificación se debe solo a este cambio (Tabla~\ref{tab:reto_v10}).
+
+\begin{table}[H]
+    \centering
+    \caption{Coeficiente de la corrección de frecuencia. Local: 20\,\% de atacantes, media de las semillas
+    0--4 y 20--24, y aparte las semillas 30--34, no usadas en ningún ajuste.}
+    \label{tab:reto_v10}
+    \begin{tabular}{lcccc}
+        \hline
+        Versión & Coeficiente & Local (10 semillas) & Semillas 30--34 & Clasificación \\
+        \hline
+        v8 & 0,20 & 83,42 & 83,09 & 83,33 \\
+        v9 & 0,60 & 83,47 & 83,11 & 83,36 \\
+        v10 & 1,0 & \textbf{83,48} & \textbf{83,14} & \textbf{83,38} \\
+        \hline
+    \end{tabular}
+\end{table}
+
+Las mejoras son de unas centésimas, del orden del ruido: semilla a semilla, la v10 mejora a la v8 en 11
+de nuestras 15 semillas y empeora en 3, con diferencias entre $-$0,08 y +0,22. Subir más el coeficiente
+(1,2 o 1,5) o combinarlo con los otros términos de la calibración no mejoraba de forma estable: las
+combinaciones mejores en una mitad de la validación (hasta +0,11) apenas mejoraban en la otra (+0,01), y
+las que se sostenían en las dos mitades quedaban a una centésima de la v10, así que lo dejamos en 1,0. La v10 obtuvo un
+83,38\,\% en la clasificación.
+
+\subsection{v11 y v12: qué se mide bien en la web}
+Con la v10 a 0,15 puntos del primer puesto, probamos dos tipos de cambio. La v11 cambiaba lo que suben los
+clientes: cada uno mandaba primero las formas de las clases que el servidor tenía peor cubiertas. En local
+quedaba igual que la v10 (entre $-$0,01 y +0,04 según el grupo de semillas), pero en la clasificación bajó a
+83,32\,\%. La v12, en cambio, solo tocaba la predicción: quita el ridge de la mezcla (se sigue calculando,
+pero con peso 0) y sube el término $d/(2n_c)$ de 0,36 a 0,5. En local subía una centésima, y en la
+clasificación pasó de 83,38 a 83,43\,\%.
+
+De ahí sacamos una regla que usamos hasta el final. Un cambio que solo afecta a la predicción la web lo mide
+sin ruido: el entrenamiento es idéntico y solo cambian las predicciones sobre el mismo test. Un cambio en lo
+que suben los clientes altera todo el entrenamiento, y la nota se mueve además unas centésimas arriba o abajo
+por azar. Alrededor de la v12 probamos todavía 21 cambios de la predicción y 12 del último paso del servidor
+(repitiendo solo la última ronda con el estado guardado), sin ninguna mejora estable.
+
+\subsection{v13 y v14: ataques sobre la parte comprimida}\label{sec:int8}
+Para entender mejor la web enviamos dos pruebas. Con otra semilla para los datos sintéticos (v12b), que en
+local cambia un 1,3\,\% de las predicciones, la web dio exactamente 83,43\,\%. Con el término $d/(2n_c)$ en
+0,7 (v12c) bajó a 83,40\,\%, aunque en local subía unas milésimas.
+
+La v13 partía de una hipótesis sobre los ataques: si un cliente empieza a atacar en las últimas rondas, la
+v12 lo descarta entero, incluidos los estadísticos válidos que mandó antes. La v13 los conserva y solo ignora
+lo que llega desde ese momento. En una simulación con los ataques activos solo en las rondas 16--20 mejoraba
+en las 4 semillas (de +0,04 a +0,08), pero en la web dio exactamente lo mismo que la v12. Releyendo el
+enunciado vimos por qué: los atacantes lo son durante toda la simulación, así que ese caso no se da.
+
+El enunciado aclaraba algo más: los ataques actúan sobre lo que se sube, \emph{esté comprimido o no}.
+Nuestro simulador solo atacaba los tensores en coma flotante, y lo que suben nuestros clientes lleva tres
+partes en int8: la dispersión, las formas y el gradiente. Si el ataque exagera también el int8, los valores se
+recortan en $\pm127$ y ya no se puede deshacer dividiendo por el control. Las comprobaciones de la v12
+fallaban y el cliente se descartaba entero, aunque sus recuentos y sus medias de clase, que viajan en float,
+estuvieran intactos. La v14 descarta solo la parte que no cuadra: si los recuentos son válidos, conserva los
+recuentos y las medias del cliente e ignora su dispersión, sus formas o su gradiente. Para la dispersión,
+además, detecta el recorte: el codec escala cada fila para que su máximo valga 127, así que un envío honesto
+tiene un solo valor en el tope por fila, y uno exagerado, muchos.
+
+Cuando los ataques no tocan el int8, la v14 da exactamente lo mismo que la v12. Cuando sí lo tocan, sube de
+83,24 a 83,28\,\% en local (12 semillas). En la web pasó de 83,43 a 83,48\,\%, lo que confirmó que la web
+también ataca la parte en int8. Probamos además a enviar las formas con una escala fija, que sobrevive a la
+exageración sin gastar más bytes (v16), pero la pérdida de precisión para todos los clientes costaba más de lo
+que se recuperaba ($-$0,03 en 8 semillas), así que no la enviamos.
+
+\subsection{v15, v18 y v19 (versión final): ajustar en el escenario de la web}\label{sec:final}
+Todas las constantes se habían ajustado con un simulador que no atacaba el int8, así que las revisamos en los
+dos escenarios. Cada candidata se comparaba con la versión anterior en las mismas semillas, con unas semillas
+para elegirla y otras nuevas para confirmarla, y solo la enviábamos si mejoraba de media en los dos
+escenarios. La Tabla~\ref{tab:reto_int8} resume el resultado.
+
+\begin{table}[H]
+    \centering
+    \caption{Últimas versiones en los dos escenarios del simulador (20\,\% de atacantes y ataques mezclados):
+    ataques solo sobre los valores en float (semillas 0--4 y 20--24) y también sobre la parte en int8 (12
+    semillas: 1, 4, 20--24 y 30--34).}
+    \label{tab:reto_int8}
+    \begin{tabular}{llccc}
+        \hline
+        Versión & Cambio & Float & Int8 & Clasificación \\
+        \hline
+        v12 & --- & 83,49 & 83,24 & 83,43 \\
+        v14 & robustez ante ataques en int8 & 83,49 & 83,28 & 83,48 \\
+        v15 & temperatura del RDA 1,25 y $d/(2n_c)$ con 0,35 & 83,46 & 83,35 & 83,49 \\
+        v18 & blanqueo con 15 clientes (antes 30) & 83,52 & 83,40 & 83,53 \\
+        v19 & temperatura 1,5 y $d/(2n_c)$ con 0,5 & \textbf{83,57} & \textbf{83,41} & \textbf{83,57} \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{v15.} Con los ataques en int8, al RDA le convenía una temperatura más baja en la mezcla final
+    (1,25 en vez de 1,5) y algo menos de ventaja a las clases con pocos ejemplos (0,35). En ese escenario
+    subía 0,07 puntos (15 semillas), pero sin ataques en int8 bajaba 0,03, y en la web subió 0,01: la web se
+    comportaba como algo intermedio entre los dos escenarios.
+    \item \textbf{v18.} Un cliente solo puede mandar las formas de sus clases cuando el servidor ha fijado el
+    blanqueo, y la mayoría de los clientes participa una sola vez. Fijándolo con 15 clientes fiables en vez de
+    30, las formas empiezan a llegar un par de rondas antes y más clientes las mandan en su primera
+    participación. Mejoraba en los dos escenarios (+0,05 de media en 20 semillas), y en la web subió a
+    83,53\,\%, empatada con el primer puesto. En la v2, fijar el blanqueo con pocos clientes salía peor, pero
+    entonces de él dependían también las direcciones comunes a todas las clases; desde la v4, cada clase usa
+    las suyas.
+    \item \textbf{v19.} Con las formas llegando antes, el ajuste de la v15 dejó de hacer falta: volver a la
+    temperatura 1,5 y a 0,5 mejoraba en los dos escenarios (+0,02 con ataques en int8 y +0,05 sin ellos, en 28
+    semillas; +0,05 y +0,025 en 8 semillas no usadas para elegirla). Como solo cambia la predicción, la web lo
+    mide sin ruido: subió a \textbf{83,57\,\%}, el primer puesto. Es la versión que entregamos.
+\end{itemize}
+
+En la Tabla~\ref{tab:reto_int8} se ve que la web sigue de cerca la media de los dos escenarios (entre 0,07 y
+0,09 puntos por encima en las cinco versiones), y eso nos sirvió para decidir qué enviar. Alrededor de las v18
+y v19 probamos todavía otros ajustes de la predicción (ninguno pasaba de $\pm$0,015 en las semillas de
+confirmación) y del entrenamiento, sin ninguna mejora estable: el término proximal de DANE en 0,003 (+0,05 en
+4 semillas y $-$0,06 en otras 8), la contracción en 0,005 (+0,015 en 12 semillas), la logística desde la
+ronda 3, el blanqueo con 10 o 20 clientes, 20 direcciones por forma ($-$0,14), pedir 50 dispersiones, más
+regularización de la logística, otro umbral de coherencia y otra mezcla de formas (v17).
 
 \subsection{Conclusiones}
 El salto principal vino de cambiar el enfoque: con pocas rondas, datos muy no-IID y atacantes, calcular
 el clasificador en forma cerrada a partir de estadísticos agregados (77\,\%) supera con creces a FedAvg
 (39\,\%). Después, cada mejora relajó una hipótesis del modelo anterior: formas propias por clase (RDA,
-unos +5 puntos), un segundo modelo discriminativo (+0,8) y fronteras no lineales (+0,25). Los intentos
-fallidos también enseñaron algo: con tan pocas rondas, cualquier entrenamiento iterativo en los clientes
-se queda corto, y la v6 mostró que la regla 1 fija el límite de lo que se puede aprovechar de cada
-cliente. Ese límite no depende solo de que algo sea una suma: también importa cuánto pesa cada ejemplo en
-ella, y por eso lo comprobamos para todo lo que se sube.
+unos +5 puntos), un segundo modelo discriminativo (+0,8) y fronteras no lineales y calibración por clase
+(algo más de +0,3 en la clasificación). Los intentos fallidos también enseñaron algo: con tan pocas rondas,
+cualquier entrenamiento iterativo en los clientes se queda corto; las mejoras de unas décimas hay que
+comprobarlas con semillas no usadas para ajustarlas, porque a menudo son ruido; y la v6 mostró que la
+regla 1 fija el límite de lo que se puede aprovechar de cada cliente. Ese límite no depende solo de que algo
+sea una suma: también importa cuánto pesa cada ejemplo en ella, y por eso lo comprobamos para todo lo que
+se sube. En el último tramo, la lección fue simular el escenario real: los ataques sobre la parte comprimida,
+que el enunciado mencionaba y nuestro simulador no reproducía, escondían una pérdida (v14) y hacían que las
+constantes ajustadas no fueran las mejores para la web (v18 y v19). Revisarlas en los dos escenarios subió la
+clasificación de 83,43 a 83,57\,\%. La versión final (v19) obtiene un 83,57\,\% en local (83,41\,\% con ataques
+también sobre el int8) y un \textbf{83,57\,\%} en la clasificación, el primer puesto.

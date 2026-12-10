@@ -4,7 +4,7 @@
 # El escenario (100 clientes, 20 rondas, 10 elegidos por ronda, el reparto y los abandonos) lo fija
 # reto.py: partition.*, server.rounds y server.fraction se ignoran.
 #
-# Estrategia (decisiones/reto-estrategia.md): los clientes suben estadísticos de sus datos
+# Estrategia (memoria, sección 7): los clientes suben estadísticos de sus datos
 # (ClienteEstadisticos) y el servidor calcula en forma cerrada el clasificador, descartando a los
 # clientes cuyo envío está manipulado o cuyas etiquetas no son coherentes. En la v5 se le suma una
 # regresión logística entrenada con un paso de DANE (gradientes reales + ejemplos sintéticos).
@@ -14,6 +14,9 @@
 #   - Versión 5 (RDA + logística con DANE): model.name=rda2lr, server.aggregator=rda_logistica
 
 #   - RDA por pares y ridge: estadísticos agregados, calibración por clase y protección ante ráfagas.
+#   - Versión final (v19): lo anterior, más robusto ante ataques sobre la parte en int8 del envío
+#     (v14) y con el blanqueo fijado con 15 clientes fiables (v18). El ridge se sigue calculando,
+#     pero desde la v12 no pesa en la predicción.
 
 model:
   name: rda_ridge          # lo interpreta fl/reto_models.py
@@ -30,10 +33,10 @@ server:
   umbral_coherencia: 0.5
   minimo_clase: 5
   mezcla: 0.13            # cuánto de la forma propia de cada clase (0 = LDA)
-  fijar_con: 30           # con cuántos clientes fiables se fija el blanqueo
+  fijar_con: 15           # con cuántos clientes fiables se fija el blanqueo; v18: antes 30 (con 15 las formas empiezan antes)
   lr_desde: 2             # v5: la primera logística se manda tras la ronda 2
   lr_cada: 3              # y se reentrena con sintéticos cada 3 rondas
   lr_muestras_final: 512
   lr_mu: 0.0015            # término proximal del paso final de DANE
-  lr_temperatura: 1.5     # mezcla final: (1 - peso) * log_softmax(RDA / temperatura) + peso * log_softmax(logística)
+  lr_temperatura: 1.5     # mezcla final: (1 - peso) * log_softmax(RDA / temperatura) + peso * log_softmax(logística); v19: vuelve a 1.5 (con las formas antes, el RDA no necesita afilarse)
   lr_peso: 0.47

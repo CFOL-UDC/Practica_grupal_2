@@ -1,28 +1,178 @@
 \section{Aprendizaje continuo con River}
 
-% PENDIENTE (compañero): decisiones tomadas, curvas de evaluación progresiva y respuestas razonadas.
+Se trabaja con el flujo Electricity (\texttt{river.datasets.Elec2}): 45.312 registros del mercado eléctrico
+de Nueva Gales del Sur (Australia), uno cada media hora, en los que hay que predecir si el precio sube. El
+código está en la carpeta \texttt{continuo/}, con un notebook por apartado. Salvo que se indique otra cosa,
+los modelos se evalúan con evaluación progresiva (\textit{test-then-train}) sobre el 80\,\% final del flujo;
+durante el 20\,\% inicial solo aprenden. Además de la accuracy acumulada, se calcula la accuracy con una
+ventana deslizante de 1000 ejemplos, que muestra cómo se comporta cada modelo en cada momento del flujo. Como
+referencia, predecir siempre la clase mayoritaria de ese 80\,\% da un 57,6\,\%.
 
 \subsection{De batch a streaming}
-% GaussianNB de scikit-learn (20 % inicial) frente a GaussianNB de River con evaluación progresiva:
-% accuracy final y evolución a lo largo del flujo.
-\textit{[Pendiente]}
+
+El GaussianNB de scikit-learn, entrenado una sola vez con el 20\,\% inicial, acierta un 44,8\,\% del resto
+del flujo, por debajo incluso de la clase mayoritaria. El GaussianNB de River, que sigue aprendiendo de cada
+ejemplo, llega al 71,3\,\%. La Figura~\ref{fig:continuo_batch} muestra la evolución: hasta los
+2.500--3.000 ejemplos los dos aciertan en torno al 84\,\%, pero a partir de ahí la distribución cambia y el
+modelo batch se hunde, mientras que el incremental se recupera.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{continuo_batch_acumulada.png}\\
+    \includegraphics[width=\textwidth]{continuo_batch_ventana.png}
+    \caption{GaussianNB en batch (scikit-learn) e incremental (River): accuracy acumulada (arriba) y con
+    ventana de 1000 ejemplos (abajo). La línea discontinua es la clase mayoritaria.}
+    \label{fig:continuo_batch}
+\end{figure}
 
 \subsection{Manejo de \textit{concept drift}}
-% ADWIN sobre el error, estrategia de reinicio/actualización, puntos de cambio detectados
-% y efecto de delta (al menos tres valores).
-\textit{[Pendiente]}
+
+\textbf{Estrategia.} Un detector ADWIN vigila el error del GaussianNB incremental (1 si falla, 0 si acierta).
+Cuando detecta un cambio, se reinicia el modelo, para que olvide la distribución anterior. Como ADWIN detecta
+el cambio con algo de retraso, probamos además a entrenar el modelo nuevo con los últimos $n$ ejemplos
+(\textit{buffer}), que ya pertenecen a la nueva distribución. Se probaron cuatro valores de
+$\delta$ (0,1; 0,01; 0,001 y 0,0001) y ocho tamaños de buffer (de 0 a 500). La Tabla~\ref{tab:continuo_adwin}
+resume los resultados.
+
+\begin{table}[H]
+    \centering
+    \caption{GaussianNB incremental con ADWIN: accuracy y número de cambios detectados.}
+    \label{tab:continuo_adwin}
+    \begin{tabular}{lcccc}
+        \hline
+        & \multicolumn{2}{c}{Reinicio sin buffer} & \multicolumn{2}{c}{Buffer de 5 ejemplos} \\
+        $\delta$ & Accuracy & Cambios & Accuracy & Cambios \\
+        \hline
+        0,1    & 0,8105 & 99 & \textbf{0,8187} & 103 \\
+        0,01   & 0,8047 & 67 & 0,8074 & 68 \\
+        0,001  & 0,7946 & 40 & 0,7953 & 42 \\
+        0,0001 & 0,7870 & 29 & 0,7887 & 29 \\
+        \hline
+        Sin detector & \multicolumn{4}{c}{0,7135} \\
+        \hline
+    \end{tabular}
+\end{table}
+
+El detector mejora en todos los casos al modelo sin detector, y cuanto mayor es $\delta$, mejor resultado:
+en este flujo los cambios son frecuentes y compensa reaccionar pronto. Un buffer pequeño (3--5 ejemplos)
+ayuda un poco, pero uno grande (50 ejemplos o más) empeora el resultado, porque el modelo nuevo arranca con
+datos de la distribución anterior. Elegimos $\delta=0{,}1$ con un buffer de 5 ejemplos (81,9\,\%). Como esta
+combinación se ha elegido comparando 32 sobre el mismo flujo, su accuracy es algo optimista.
+
+\textbf{Puntos de cambio.} Con la combinación elegida, ADWIN detecta 103 cambios repartidos por todo el
+flujo, aproximadamente uno cada 350 ejemplos (una semana). El primero llega en el registro 9.285, al poco de
+empezar la evaluación, y el último en el 45.029. Hay algo más de detecciones (8--10 cada 2.000 ejemplos,
+frente a unas 6 de media) entre los 22.000 y los 26.000 ejemplos evaluados, justo el tramo en el que el modelo
+sin detector se hunde (Figura~\ref{fig:continuo_adwin}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{continuo_cambios_adwin.png}
+    \caption{GaussianNB incremental sin detector y con ADWIN ($\delta=0{,}1$, buffer de 5): accuracy
+    acumulada (arriba) y con ventana (abajo). Las líneas rojas marcan los cambios detectados.}
+    \label{fig:continuo_adwin}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{continuo_deltas_ventana.png}
+    \caption{Efecto de $\delta$ (reinicio sin buffer): accuracy con ventana de 1000 ejemplos.}
+    \label{fig:continuo_deltas}
+\end{figure}
 
 \subsection{Modelos adaptativos}
-% Pipeline con HoeffdingAdaptiveTreeClassifier y ARFClassifier; curvas acumulada y con ventana
-% de todos los modelos; media y desviación típica de al menos 3 semillas.
-\textit{[Pendiente]}
+
+Se construyó un pipeline que descarta \texttt{date} (crece de forma continua y no aporta), estandariza el resto
+de variables y entrena un Hoeffding Adaptive Tree (HAT). También se entrenó un Adaptive Random Forest (ARF)
+con los parámetros por defecto, sin \texttt{date}. Los dos modelos tienen semilla, así que se ejecutaron con
+3 semillas (Tabla~\ref{tab:continuo_modelos}; desviación típica muestral).
+
+\begin{table}[H]
+    \centering
+    \caption{Accuracy con evaluación progresiva de todos los modelos de la parte de aprendizaje continuo.}
+    \label{tab:continuo_modelos}
+    \begin{tabular}{lc}
+        \hline
+        Modelo & Accuracy \\
+        \hline
+        ARF (3 semillas) & \textbf{0,8751 $\pm$ 0,0005} \\
+        GaussianNB + ADWIN ($\delta=0{,}1$, buffer de 5) & 0,8187 \\
+        HAT con pipeline (3 semillas) & 0,8059 $\pm$ 0,0104 \\
+        GaussianNB incremental (River) & 0,7135 \\
+        GaussianNB batch (scikit-learn) & 0,4478 \\
+        \hline
+        Clase mayoritaria & 0,5756 \\
+        \hline
+    \end{tabular}
+\end{table}
+
+La Figura~\ref{fig:continuo_comparativa} compara todos los modelos. ARF va siempre por encima, entre el
+85\,\% y el 92\,\% con la ventana, también en los tramos con cambios. GaussianNB con ADWIN y HAT van muy
+parecidos entre sí (entre el 72\,\% y el 90\,\%), aunque la banda de HAT es más ancha: su resultado depende
+más de la semilla.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{continuo_comparativa_acumulada.png}\\
+    \includegraphics[width=\textwidth]{continuo_comparativa_ventana.png}
+    \caption{Comparativa de todos los modelos: accuracy acumulada (arriba) y con ventana de 1000 ejemplos
+    (abajo). En HAT y ARF, la línea es la media de 3 semillas y la banda, $\pm$ una desviación típica.}
+    \label{fig:continuo_comparativa}
+\end{figure}
 
 \subsection{Preguntas de análisis}
+
 \subsubsection{¿Por qué el modelo batch se comporta así en el resto del flujo?}
-\textit{[Pendiente]}
-\subsubsection{¿Qué aporta el detector de cambios? ¿Qué pasa con delta demasiado grande o pequeño?}
-\textit{[Pendiente]}
+El modelo batch se entrena una sola vez con el 20\,\% inicial y no vuelve a aprender. Mientras los datos se
+parecen a los de entrenamiento acierta como el incremental (en torno al 84\,\% hasta los 2.500 ejemplos),
+pero cuando la distribución cambia sigue prediciendo con un modelo obsoleto. La curva con ventana
+(Figura~\ref{fig:continuo_batch}) lo muestra claramente: a partir de los 3.000 ejemplos se mueve casi todo
+el tiempo entre el 30\,\% y el 50\,\%, por debajo de la clase mayoritaria, y nunca se recupera. Solo tiene
+repuntes puntuales (hacia los 11.000, 24.000 y 31.000--33.000 ejemplos), cuando los datos vuelven a
+parecerse temporalmente a los del inicio. El modelo incremental también cae en los cambios, pero como sigue
+aprendiendo se recupera y se mantiene casi siempre entre el 60\,\% y el 85\,\%.
+
+\subsubsection{¿Qué aporta el detector de cambios? ¿Qué pasa con $\delta$ demasiado grande o demasiado pequeño?}
+Un modelo incremental aprende de los datos nuevos, pero no olvida los antiguos: cuando la distribución
+cambia, sigue arrastrando lo aprendido antes. El detector decide cuándo olvidar. En nuestro caso, reiniciar
+el modelo al detectar un cambio sube la accuracy de 71,3\,\% a 81,9\,\%, y la curva con ventana
+(Figura~\ref{fig:continuo_adwin}) muestra que la mejora está justo en los tramos donde el modelo sin
+detector se hunde (hasta el 51\,\%), en los que el modelo con ADWIN se mantiene casi siempre por encima del
+70\,\%.
+
+$\delta$ controla la sensibilidad de ADWIN: cuanto mayor es, más cambios detecta (de 29 con $\delta=0{,}0001$
+a 99 con $\delta=0{,}1$). Con un $\delta$ demasiado grande, cualquier variación puntual del error (ruido)
+se tomaría como un cambio y se reiniciaría un modelo que funciona bien; llevado al extremo, el modelo se
+reiniciaría cada pocos ejemplos y nunca llegaría a aprender. Con un $\delta$ demasiado pequeño, apenas
+detecta cambios o los detecta tarde; en el extremo, nunca reinicia y equivale a no tener detector. En Elec2
+los cambios son muy frecuentes, por eso el mejor resultado lo da el mayor $\delta$ probado, aunque la
+diferencia entre valores (78,7--81,1\,\% sin buffer) es pequeña comparada con no tener detector.
+
 \subsubsection{¿Por qué HAT o ARF tienden a superar a GaussianNB con cambios conceptuales?}
-\textit{[Pendiente]}
+Por dos motivos. El primero es la adaptación: el GaussianNB incremental no tiene forma de olvidar, y el de
+ADWIN solo sabe reiniciarse por completo (unas 100 veces en este flujo), tirando todo lo aprendido. HAT y
+ARF, en cambio, sustituyen solo las ramas o los árboles que han quedado obsoletos y conservan lo que sigue
+siendo útil. El segundo es la capacidad: GaussianNB supone que cada variable sigue una gaussiana dentro de
+cada clase y que las variables son independientes, así que sus fronteras son muy sencillas, mientras que un
+árbol puede representar interacciones (por ejemplo, que el efecto del precio dependa de la hora del día).
+En nuestros datos, GaussianNB con ADWIN llega a igualar a HAT (81,9\,\% frente a 80,6\,\%), pero solo con un
+$\delta$ muy alto, y ARF los supera a ambos con claridad (87,5\,\%).
+
 \subsubsection{¿Por qué ARF suele ser más robusto que HAT?}
-\textit{[Pendiente]}
+ARF no solo acierta más que HAT (87,5\,\% frente a 80,6\,\%), sino que es mucho más estable: su desviación
+típica entre semillas es unas 20 veces menor (0,0005 frente a 0,0104), y en la curva con ventana apenas
+oscila. Las razones están en cómo se adapta cada uno:
+\begin{itemize}
+    \item \textbf{Árboles adaptativos.} HAT es un único árbol de Hoeffding en el que cada nodo vigila su
+    error y, si detecta un cambio, entrena un subárbol alternativo que acaba sustituyendo al antiguo. ARF
+    usa árboles parecidos, pero entrena 10 a la vez, cada uno con una versión distinta de los datos
+    (\textit{online bagging}) y con un subconjunto aleatorio de variables en cada división. Sus errores
+    son distintos y, al votar, se compensan.
+    \item \textbf{Ventanas.} Los detectores (ADWIN en ambos) mantienen una ventana adaptativa de los errores
+    recientes. En HAT, una detección tardía o una falsa alarma afecta a todas las predicciones; en ARF cada
+    árbol tiene sus propios detectores, así que solo afecta a uno de los votos.
+    \item \textbf{Sustitución dinámica.} Cuando un detector de ARF da un aviso, empieza a entrenar un árbol
+    de fondo en paralelo, y cuando confirma el cambio sustituye el árbol antiguo por ese árbol, que ya ha
+    aprendido algo de la nueva distribución. El resto del bosque sigue funcionando mientras tanto.
+\end{itemize}
+ARF combina así la adaptación a los cambios con la reducción de varianza de un conjunto de modelos.
