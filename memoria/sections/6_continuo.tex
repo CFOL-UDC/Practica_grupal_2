@@ -13,8 +13,8 @@ referencia, predecir siempre la clase mayoritaria de ese 80\,\% da un 57,6\,\%.
 El GaussianNB de scikit-learn, entrenado una sola vez con el 20\,\% inicial, acierta un 44,8\,\% del resto
 del flujo, por debajo incluso de la clase mayoritaria. El GaussianNB de River, que sigue aprendiendo de cada
 ejemplo, llega al 71,3\,\%. La Figura~\ref{fig:continuo_batch} muestra la evolución: hasta los
-2.500--3.000 ejemplos los dos aciertan en torno al 84\,\%, pero a partir de ahí la distribución cambia y el
-modelo batch se hunde, mientras que el incremental se recupera.
+2.500--3.000 ejemplos los dos aciertan en torno al 84\,\%, y a partir de ahí se separan; el porqué se discute en
+la Sección~\ref{sec:preguntas}.
 
 \begin{figure}[H]
     \centering
@@ -53,11 +53,14 @@ resume los resultados.
     \end{tabular}
 \end{table}
 
-El detector mejora en todos los casos al modelo sin detector, y cuanto mayor es $\delta$, mejor resultado:
-en este flujo los cambios son frecuentes y compensa reaccionar pronto. Un buffer pequeño (3--5 ejemplos)
+El detector mejora en todos los casos al modelo sin detector, y cuanto mayor es $\delta$, mejor resultado
+(Sección~\ref{sec:preguntas}). Un buffer pequeño (3--5 ejemplos)
 ayuda un poco, pero uno grande (50 ejemplos o más) empeora el resultado, porque el modelo nuevo arranca con
 datos de la distribución anterior. Elegimos $\delta=0{,}1$ con un buffer de 5 ejemplos (81,9\,\%). Como esta
-combinación se ha elegido comparando 32 sobre el mismo flujo, su accuracy es algo optimista.
+combinación se ha elegido comparando 32 sobre el mismo flujo, su accuracy es algo optimista. Para medir cuánto,
+dividimos el tramo evaluado en dos mitades y elegimos solo con la primera: sale la misma combinación, que en la
+segunda mitad obtiene un 80,9\,\%, solo 0,3 puntos por debajo de la mejor combinación posible en esa mitad
+(81,2\,\%) y muy por encima del modelo sin detector (71,0\,\%). La elección es robusta y el optimismo, pequeño.
 
 \textbf{Puntos de cambio.} Con la combinación elegida, ADWIN detecta 103 cambios repartidos por todo el
 flujo, aproximadamente uno cada 350 ejemplos (una semana). El primero llega en el registro 9.285, al poco de
@@ -120,7 +123,7 @@ más de la semilla.
     \label{fig:continuo_comparativa}
 \end{figure}
 
-\subsection{Preguntas de análisis}
+\subsection{Preguntas de análisis}\label{sec:preguntas}
 
 \subsubsection{¿Por qué el modelo batch se comporta así en el resto del flujo?}
 El modelo batch se entrena una sola vez con el 20\,\% inicial y no vuelve a aprender. Mientras los datos se

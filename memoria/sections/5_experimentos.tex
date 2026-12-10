@@ -195,7 +195,7 @@ el aprendizaje, pero no corrigen la penalización por la heterogeneidad de los d
 alcanza aproximadamente el techo, en no-IID se queda 13 puntos por debajo.
 \\
 
-\subsection{Participación}
+\subsection{Participación}\label{sec:participacion}
 Los escenarios a evaluar son:
 \begin{itemize}
     \item Fracción de clientes por ronda: $C \in \{0{,}3;\ 0{,}5;\ 1{,}0\}$
@@ -373,8 +373,7 @@ este error no se acumula, ya que en la siguiente ronda los clientes parten del n
 En este experimento se repite el experimento de heterogeneidad con la CNN descrita en la sección de modelos y se
 compara con el MLP. Se emplean los mismos escenarios y la misma configuración, con 3 semillas (0--2) en todos los
 casos. Para el MLP se reutilizan las ejecuciones del experimento de heterogeneidad con esas 3 semillas, por lo que
-sus valores difieren ligeramente de los obtenidos con 5 semillas (por ejemplo, $0{,}741$ frente a $0{,}722$ con
-Dirichlet $\alpha=0{,}1$). El centralizado del MLP procede de otra ejecución con las mismas semillas y difiere en una
+sus valores difieren ligeramente de los obtenidos con 5 semillas, como en la Sección~\ref{sec:participacion}. El centralizado del MLP procede de otra ejecución con las mismas semillas y difiere en una
 milésima del de la Tabla~\ref{tab:q1} (0{,}889 frente a 0{,}888).
 
 \begin{figure}[H]

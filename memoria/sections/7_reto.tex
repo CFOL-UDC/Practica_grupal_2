@@ -384,9 +384,8 @@ explican por qué no quedaba más margen:
     83,68/83,66/84,00\,\% en centralizado frente a 83,78/83,96/83,92\,\% en federado, sin atacantes).
     \item \textbf{La distribución de clases ya estaba casi corregida.} Agrupando las clases según cuántos
     ejemplos ve el servidor, la v8 predice cada grupo entre 0,89 y 1,02 veces lo que aparece en el test. Por
-    eso, de las dos sugerencias del profesor, combinar mejor RDA y logística no mejoraba de forma estable, y
-    aprovechar la distribución de clases que ve el servidor daba solo unas centésimas, aunque en las dos
-    mitades de la validación. Esa segunda es la que recogen la v9 y la v10.
+    eso, combinar mejor RDA y logística, una de las dos sugerencias del profesor, no mejoraba de forma
+    estable. La otra se recoge en la v9 y la v10 (Sección~\ref{sec:v10}).
 \end{itemize}
 
 La única idea que mejoraba claramente fue enviar medias de grupos de 5 ejemplos parecidos de una misma
@@ -396,7 +395,7 @@ conjunto de datos perdiendo lo mínimo. Nuestras medidas lo confirmaban: con gru
 la mezcla perdía 0,68 puntos, y con grupos de 8 la mejora desaparecía, así que venía precisamente de
 agrupar ejemplos casi iguales.
 
-\subsection{v9 y v10: más corrección de la frecuencia de clase}
+\subsection{v9 y v10: más corrección de la frecuencia de clase}\label{sec:v10}
 De las dos sugerencias del profesor, la de aprovechar la distribución de clases que ve el servidor era la
 única que mejoraba en las dos mitades de la validación, así que la llevamos a la web. El servidor sabe
 cuántos ejemplos $n_c$ de cada clase han subido los clientes, y la calibración de la v8 ya restaba
@@ -428,7 +427,7 @@ combinaciones mejores en una mitad de la validación (hasta +0,11) apenas mejora
 las que se sostenían en las dos mitades quedaban a una centésima de la v10, así que lo dejamos en 1,0. La v10 obtuvo un
 83,38\,\% en la clasificación.
 
-\subsection{v11 y v12: qué se mide bien en la web}
+\subsection{v11 y v12: qué se mide bien en la web}\label{sec:v12}
 Con la v10 a 0,15 puntos del primer puesto, probamos dos tipos de cambio. La v11 cambiaba lo que suben los
 clientes: cada uno mandaba primero las formas de las clases que el servidor tenía peor cubiertas. En local
 quedaba igual que la v10 (entre $-$0,01 y +0,04 según el grupo de semillas), pero en la clasificación bajó a
@@ -444,9 +443,10 @@ por azar. Alrededor de la v12 probamos todavía 21 cambios de la predicción y 1
 (repitiendo solo la última ronda con el estado guardado), sin ninguna mejora estable.
 
 \subsection{v13 y v14: ataques sobre la parte comprimida}\label{sec:int8}
-Para entender mejor la web enviamos dos pruebas. Con otra semilla para los datos sintéticos (v12b), que en
-local cambia un 1,3\,\% de las predicciones, la web dio exactamente 83,43\,\%. Con el término $d/(2n_c)$ en
-0,7 (v12c) bajó a 83,40\,\%, aunque en local subía unas milésimas.
+Antes comprobamos dos cosas sobre la v12. La primera, si el resultado dependía del azar de los datos
+sintéticos: con otra semilla (v12b), que en local cambia un 1,3\,\% de las predicciones, la clasificación dio
+exactamente lo mismo, 83,43\,\%. La segunda, si convenía reforzar aún más el término $d/(2n_c)$: con 0,7 (v12c)
+bajó a 83,40\,\%, así que lo dejamos en 0,5.
 
 La v13 partía de una hipótesis sobre los ataques: si un cliente empieza a atacar en las últimas rondas, la
 v12 lo descarta entero, incluidos los estadísticos válidos que mandó antes. La v13 los conserva y solo ignora
@@ -464,15 +464,15 @@ recuentos y las medias del cliente e ignora su dispersión, sus formas o su grad
 además, detecta el recorte: el codec escala cada fila para que su máximo valga 127, así que un envío honesto
 tiene un solo valor en el tope por fila, y uno exagerado, muchos.
 
-Cuando los ataques no tocan el int8, la v14 da exactamente lo mismo que la v12. Cuando sí lo tocan, sube de
-83,24 a 83,28\,\% en local (12 semillas). En la web pasó de 83,43 a 83,48\,\%, lo que confirmó que la web
-también ataca la parte en int8. Probamos además a enviar las formas con una escala fija, que sobrevive a la
+Cuando los ataques no tocan el int8, la v14 da exactamente lo mismo que la v12; cuando sí lo tocan, sube de
+83,24 a 83,28\,\% en local (12 semillas). En la clasificación subió de 83,43 a 83,48\,\%, lo que encaja con lo
+que decía el enunciado sobre los ataques. Probamos además a enviar las formas con una escala fija, que sobrevive a la
 exageración sin gastar más bytes (v16), pero la pérdida de precisión para todos los clientes costaba más de lo
 que se recuperaba ($-$0,03 en 8 semillas), así que no la enviamos.
 
-\subsection{v15, v18 y v19 (versión final): ajustar en el escenario de la web}\label{sec:final}
-Todas las constantes se habían ajustado con un simulador que no atacaba el int8, así que las revisamos en los
-dos escenarios. Cada candidata se comparaba con la versión anterior en las mismas semillas, con unas semillas
+\subsection{v15, v18 y v19 (versión final): ajustar con ataques sobre el int8}\label{sec:final}
+Todas las constantes se habían ajustado con un simulador que no atacaba el int8, así que las revisamos con los
+dos escenarios del simulador. Cada candidata se comparaba con la versión anterior en las mismas semillas, con unas semillas
 para elegirla y otras nuevas para confirmarla, y solo la enviábamos si mejoraba de media en los dos
 escenarios. La Tabla~\ref{tab:reto_int8} resume el resultado.
 
@@ -498,8 +498,7 @@ escenarios. La Tabla~\ref{tab:reto_int8} resume el resultado.
 \begin{itemize}
     \item \textbf{v15.} Con los ataques en int8, al RDA le convenía una temperatura más baja en la mezcla final
     (1,25 en vez de 1,5) y algo menos de ventaja a las clases con pocos ejemplos (0,35). En ese escenario
-    subía 0,07 puntos (15 semillas), pero sin ataques en int8 bajaba 0,03, y en la web subió 0,01: la web se
-    comportaba como algo intermedio entre los dos escenarios.
+    subía 0,07 puntos (15 semillas), pero sin ataques en int8 bajaba 0,03, y en la web subió 0,01.
     \item \textbf{v18.} Un cliente solo puede mandar las formas de sus clases cuando el servidor ha fijado el
     blanqueo, y la mayoría de los clientes participa una sola vez. Fijándolo con 15 clientes fiables en vez de
     30, las formas empiezan a llegar un par de rondas antes y más clientes las mandan en su primera
@@ -509,12 +508,13 @@ escenarios. La Tabla~\ref{tab:reto_int8} resume el resultado.
     las suyas.
     \item \textbf{v19.} Con las formas llegando antes, el ajuste de la v15 dejó de hacer falta: volver a la
     temperatura 1,5 y a 0,5 mejoraba en los dos escenarios (+0,02 con ataques en int8 y +0,05 sin ellos, en 28
-    semillas; +0,05 y +0,025 en 8 semillas no usadas para elegirla). Como solo cambia la predicción, la web lo
-    mide sin ruido: subió a \textbf{83,57\,\%}, el primer puesto. Es la versión que entregamos.
+    semillas; +0,05 y +0,025 en 8 semillas no usadas para elegirla). En la web, donde un cambio solo de
+    predicción se mide sin ruido (Sección~\ref{sec:v12}), subió a \textbf{83,57\,\%}, el primer puesto. Es la versión que entregamos.
 \end{itemize}
 
-En la Tabla~\ref{tab:reto_int8} se ve que la web sigue de cerca la media de los dos escenarios (entre 0,07 y
-0,09 puntos por encima en las cinco versiones), y eso nos sirvió para decidir qué enviar. Alrededor de las v18
+La Tabla~\ref{tab:reto_int8} muestra además que la media de los dos escenarios del simulador sigue de cerca
+los cambios de la clasificación, que queda entre 0,07 y 0,09 puntos por encima de esa media en las cinco
+versiones. Simular también los ataques sobre el int8 representa, por tanto, bien el escenario real. Alrededor de las v18
 y v19 probamos todavía otros ajustes de la predicción (ninguno pasaba de $\pm$0,015 en las semillas de
 confirmación) y del entrenamiento, sin ninguna mejora estable: el término proximal de DANE en 0,003 (+0,05 en
 4 semillas y $-$0,06 en otras 8), la contracción en 0,005 (+0,015 en 12 semillas), la logística desde la
